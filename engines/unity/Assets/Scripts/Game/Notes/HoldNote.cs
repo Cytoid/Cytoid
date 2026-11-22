@@ -113,35 +113,37 @@ public class HoldNote : Note
     public override NoteGrade CalculateGrade()
     {
         var grade = NoteGrade.Miss;
-        var rankedGrade = NoteGrade.Miss;
-        // print($"HeldDuration: {HeldDuration}, ModelDuration: {Model.Duration}, HoldingStartTime: {HoldingStartTime}, ModelStartTime: {Model.start_time}");
         if (HeldDuration > Model.Duration - 0.05f) grade = NoteGrade.Perfect;
         else if (HeldDuration > Model.Duration * 0.7f) grade = NoteGrade.Great;
         else if (HeldDuration > Model.Duration * 0.5f) grade = NoteGrade.Good;
         else if (HeldDuration > Model.Duration * 0.3f) grade = NoteGrade.Bad;
 
-        if (Game.State.Mode != GameMode.Practice)
+        if (Game.State.Mode == GameMode.Practice) return grade;
+
+        var startGrade = NoteGrade.Perfect;
+        var startWeight = 1f;
+        var lateBy = HoldingStartTime - (Model.start_time + JudgmentOffset);
+        if (HoldingStartTime != float.MaxValue && lateBy > 0)
         {
-            if (HoldingStartTime != float.MaxValue && Mathf.Max(HoldingStartTime, Model.start_time + JudgmentOffset) > Model.start_time + JudgmentOffset)
+            if (lateBy >= 0.200f) startGrade = NoteGrade.Miss;
+            else if (lateBy >= 0.150f) startGrade = NoteGrade.Bad;
+            else if (lateBy >= 0.070f) startGrade = NoteGrade.Good;
+            else if (lateBy > 0.040f)
             {
-                var lateBy = HoldingStartTime - (Model.start_time + JudgmentOffset);
-                if (lateBy < 0.200f) rankedGrade = NoteGrade.Bad;
-                if (lateBy < 0.150f) rankedGrade = NoteGrade.Good;
-                if (lateBy < 0.070f) rankedGrade = NoteGrade.Great;
-                if (lateBy <= 0.040f) rankedGrade = NoteGrade.Perfect;
-                if (rankedGrade == NoteGrade.Great) GreatGradeWeight = 1.0f - (lateBy - 0.040f) / (0.070f - 0.040f);
-            }
-            else
-            {
-                rankedGrade = grade;
-                if (rankedGrade == NoteGrade.Great) GreatGradeWeight = (HeldDuration - Model.Duration * 0.70f) /
-                                       (Model.Duration - 0.050f - Model.Duration * 0.70f);
+                startGrade = NoteGrade.Great;
+                startWeight = 1f - (lateBy - 0.040f) / (0.070f - 0.040f);
             }
         }
 
-        if (Game.State.Mode != GameMode.Practice && rankedGrade < grade)
-            return rankedGrade; // Return the "worse" ranking (Note miss < bad < good < great < perfect)
-        return grade;
+        var finalGrade = startGrade < grade ? startGrade : grade;
+        if (finalGrade == NoteGrade.Great)
+        {
+            var durationWeight = grade == NoteGrade.Great
+                ? Mathf.InverseLerp(Model.Duration * 0.70f, Model.Duration - 0.050f, HeldDuration)
+                : 1f;
+            GreatGradeWeight = Mathf.Min(startWeight, durationWeight);
+        }
+        return finalGrade;
     }
 
     public override bool IsAutoEnabled()

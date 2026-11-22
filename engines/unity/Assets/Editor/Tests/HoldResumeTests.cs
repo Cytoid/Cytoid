@@ -1,4 +1,7 @@
+using System.IO;
+using System.Linq;
 using System.Reflection;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using InputFixture = DropDragGuardTests.InputFixture;
@@ -89,6 +92,40 @@ public class HoldResumeTests
             fixture.Update(2, untouched.transform.position);
             Assert.That(untouched.IsHolding, Is.False);
             Assert.That(fixture.Input.HoldingNotes, Is.Empty);
+        }
+    }
+
+    [Test]
+    public void ResumeRecordSnapshotsOnlyContactsStillHoldingAfterCountdown()
+    {
+        using (var fixture = new InputFixture(GameMode.Standard))
+        {
+            var hold = fixture.Make<HoldNote>(1, 1f, NoteType.Hold);
+            hold.Model.end_time = 3f;
+            var recorder = new GamePlayRecordRecorder(fixture.Game);
+            DropDragGuardTests.SetProperty(fixture.Game, nameof(Game.PlayRecordRecorder), recorder);
+            fixture.Time(1f);
+            fixture.Down(0);
+            Pause(fixture);
+            Countdown(fixture);
+            fixture.Down(1);
+            fixture.Update(2);
+            fixture.Up(1, Vector3.zero);
+            fixture.Game.Unpause();
+
+            var resume = recorder.RecordedEvents.OfType<GamePlayControlEvent>().Single();
+            fixture.Up(2, Vector3.zero);
+            using (var writer = new StringWriter())
+            {
+                resume.Write(writer);
+                var entry = JObject.Parse(writer.ToString());
+                Assert.That((string) entry["p"], Is.EqualTo("resume"));
+                Assert.That(JToken.DeepEquals(entry["holds"], JObject.Parse("{'2': 1}")), Is.True);
+            }
+            var release = (GamePlayTouchEvent) recorder.RecordedEvents.Last();
+            Assert.That(release.p, Is.EqualTo("up"));
+            Assert.That(release.finger, Is.EqualTo(2));
+            Assert.That(release.s, Is.GreaterThan(resume.s));
         }
     }
 

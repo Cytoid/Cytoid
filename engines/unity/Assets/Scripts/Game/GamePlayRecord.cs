@@ -56,8 +56,14 @@ public sealed class GamePlayTouchEvent : GamePlayRecordEvent
 
 public sealed class GamePlayControlEvent : GamePlayRecordEvent
 {
+    // On resume, map each rebound finger index to its chart note id.
+    public Dictionary<int, int> holds;
+
     protected override void WriteFields(TextWriter writer)
     {
+        if (holds == null) return;
+        writer.Write(",\"holds\":");
+        writer.Write(JsonConvert.SerializeObject(holds));
     }
 }
 
@@ -266,7 +272,7 @@ public sealed class GamePlayRecordRecorder
         return sequence;
     }
 
-    public long RecordControl(string phase)
+    public long RecordControl(string phase, IReadOnlyDictionary<int, HoldNote> heldNotes = null)
     {
         if (!active) return -1;
         var sequence = nextSequence++;
@@ -274,7 +280,10 @@ public sealed class GamePlayRecordRecorder
         {
             s = sequence,
             t = ToFixed(game.Time),
-            p = phase
+            p = phase,
+            holds = heldNotes != null && heldNotes.Count > 0
+                ? heldNotes.ToDictionary(pair => pair.Key, pair => pair.Value.Model.id)
+                : null
         });
         return sequence;
     }

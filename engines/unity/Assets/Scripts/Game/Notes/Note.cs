@@ -70,7 +70,7 @@ public abstract class Note : MonoBehaviour
     
         Chart = Game.Chart.Model;
         Model = Game.Chart.Model.note_map[noteId];
-        if (Model.next_id > 0 && Chart.note_map.ContainsKey(Model.next_id))
+        if ((this is DragHeadNote || this is DragChildNote) && Model.next_id > 0 && Chart.note_map.ContainsKey(Model.next_id))
         {
             NextNoteModel = Chart.note_map[Model.next_id];
         }

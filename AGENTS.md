@@ -10,7 +10,7 @@
 |------|-------|
 | Unity editor | **6000.0.75f1** (`engines/unity/ProjectSettings/ProjectVersion.txt`) |
 | Language | C# |
-| Remote | `origin` → `https://github.com/Cytoid/cytoid-core-unity.git` |
+| Remote | `origin` → `https://github.com/Cytoid/Cytoid.git` |
 | Upstream reference | `upstream` → `https://github.com/Cytoid/Cytoid-private.git` (legacy production client) |
 | Unity project root | `engines/unity/` |
 
@@ -232,7 +232,7 @@ If you change envelope types or payloads:
 | 2026-07 | `CytoidCoreBuild` uses `EditorApplication.update` + explicit `EditorApplication.Exit(0)`; invocation MUST NOT pass `-quit` | Unity 6 batchmode + `-quit` exits the instant executeMethod returns, so `update` callbacks never fire and any async work is silently dropped. Empirically verified: `Thread.Sleep` deadlocks (compiler shares the main thread); `EditorApplication.Step()` is a no-op inside executeMethod (doesn't pump compilation, doesn't advance wall clock); `wantsToQuit` vetoes are ignored under `-quit`. CI uses game-ci/unity-builder `manualExit: true` (added in PR game-ci/unity-builder#574 specifically for this pattern). |
 | 2026-07 | Swift test suite runs in `tool/run_swift_tests_sandboxed.sh` (isolated SwiftPM sandbox with stub `Flutter` module) | The iOS plugin's pure-logic tests must run without the `FlutterFramework` SPM package or `UnityFramework` binary target — neither is available locally. Harness realizes the "isolated SwiftPM sandbox" convention already documented in 5 source files. Excludes `ShowGameSurfaceAtomicityTests` (asserts on real Flutter semantics) and `CytoidGameCorePlugin.swift` (UIKit + Flutter entry point). |
 | 2026-07 | Unity no longer owns community-level installation, profile persistence, first-launch state, or remote asset caching | Flutter supplies a complete settings snapshot plus a local VFS root for every bridge session. Unity retains only session runtime state and a minimal built-in/local loader for standalone Editor debugging. |
-| 2026-10 | Experimental flat note design ported from upstream Cytoid-private PR #77 as an opt-in skin (`use_experimental_note_design`, default off) | Flat renderers under `Assets/Scripts/Game/Notes/Flat/`; settings flow through the standard bridge snapshot (`visual.useExperimentalNoteDesign`, `visual.displayJudgementText`). Numeric parity tool at `engines/unity/Tools/FlatParity/` (pure C# only; `golden.json` is a gitignored generated fixture — see file header for regeneration). |
+| 2026-12 | Experimental flat note design removed in sync with Cytoid-private#111 for the release cut | Classic note rendering is the only note path. The design toggle (`use_experimental_note_design` / `visual.useExperimentalNoteDesign`), the judgement-text toggle (`display_judgement_text` / `visual.displayJudgementText`), the restore-default-colors button, and `engines/unity/Tools/FlatParity/` are gone. The experimental note AR and animations toggles stay. The replacement skin runtime (Cytoid-private#110) is ported after it merges. |
 
 Append new rows when architecture or default paths change.
 

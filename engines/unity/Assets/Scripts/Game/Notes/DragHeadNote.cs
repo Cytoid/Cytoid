@@ -8,7 +8,6 @@ public class DragHeadNote : Note
 {
     protected override NoteRenderer CreateRenderer()
     {
-        if (Game.Config.UseFlatNoteDesign) return new FlatDragHeadNoteRenderer(this);
         return Game.Config.UseClassicStyle
             ? (NoteRenderer) new ClassicDragHeadNoteRenderer(this)
             : throw new NotSupportedException();

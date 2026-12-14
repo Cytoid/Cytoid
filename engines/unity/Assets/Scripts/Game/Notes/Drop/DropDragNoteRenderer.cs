@@ -48,11 +48,11 @@ public class DropDragNoteRenderer : ClassicNoteRenderer
         ApplyDropOffset();
     }
 
-    // Drives the falling animation by offsetting only the visual children — see
-    // DropNoteOffset.ComputeLocalOffset for the math and rationale.
+    // Drives the falling animation by offsetting only the visual children, including the exit
+    // ride past the line — see DropNoteOffset.ComputeRideLocalOffset for the math and rationale.
     private void ApplyDropOffset()
     {
-        Vector3 localOffset = DropNoteOffset.ComputeLocalOffset(Note);
+        Vector3 localOffset = DropNoteOffset.ComputeRideLocalOffset(Note);
         DropNoteOffset.ApplyToChild(Ring.transform, ringBaseLocal, localOffset);
         DropNoteOffset.ApplyToChild(Fill.transform, fillBaseLocal, localOffset);
         if (hasNoteId) DropNoteOffset.ApplyToChild(NoteId.transform, noteIdBaseLocal, localOffset);
@@ -70,5 +70,27 @@ public class DropDragNoteRenderer : ClassicNoteRenderer
     {
         var z = Fill.transform.localScale.z;
         Fill.transform.localScale = new Vector3(1, 1, z);
+    }
+
+    protected override void UpdateComponentStates()
+    {
+        base.UpdateComponentStates();
+        // The exit ride has faded the capsule out: hide its sprites. The collider stays
+        // untouched so a late hit still judges for the whole miss window.
+        if (DropNoteOffset.ComputeExitAlpha(Note) <= 0f) Ring.enabled = Fill.enabled = false;
+    }
+
+    protected override void UpdateComponentOpacity()
+    {
+        base.UpdateComponentOpacity();
+        // Dim the capsule by the exit ride alpha. Writing the multiplied value back to
+        // EasedOpacity keeps the fade composable with the base opacity rules.
+        var exitAlpha = DropNoteOffset.ComputeExitAlpha(Note);
+        if (exitAlpha < 1f)
+        {
+            EasedOpacity *= exitAlpha;
+            Ring.color = Ring.color.WithAlpha(EasedOpacity);
+            Fill.color = Fill.color.WithAlpha(EasedOpacity);
+        }
     }
 }

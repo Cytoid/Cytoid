@@ -606,7 +606,7 @@ public class Game : MonoBehaviour
         GameStartedOrResumedTimestamp = UnityEngine.Time.realtimeSinceStartup;
         AudioListener.pause = false;
         State.IsPlaying = true;
-        PlayRecordRecorder?.RecordControl("resume");
+        PlayRecordRecorder?.RecordControl("resume", inputController.HoldingNotes);
         GamePlayEventRecorder.Resume();
 
         onGameUnpaused.Invoke(this);

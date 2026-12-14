@@ -72,11 +72,11 @@ public class DropClickNoteRenderer : ClassicClickNoteRenderer
         ApplyDropOffset();
     }
 
-    // Drives the falling animation by offsetting only the visual children — see
-    // DropNoteOffset.ComputeLocalOffset for the math and rationale.
+    // Drives the falling animation by offsetting only the visual children, including the exit
+    // ride past the line — see DropNoteOffset.ComputeRideLocalOffset for the math and rationale.
     private void ApplyDropOffset()
     {
-        Vector3 localOffset = DropNoteOffset.ComputeLocalOffset(Note);
+        Vector3 localOffset = DropNoteOffset.ComputeRideLocalOffset(Note);
         DropNoteOffset.ApplyToChild(Ring.transform, ringBaseLocal, localOffset);
         DropNoteOffset.ApplyToChild(Fill.transform, fillBaseLocal, localOffset);
         if (hasCore) DropNoteOffset.ApplyToChild(Core.transform, coreBaseLocal, localOffset);
@@ -100,8 +100,12 @@ public class DropClickNoteRenderer : ClassicClickNoteRenderer
     protected override void UpdateComponentStates()
     {
         base.UpdateComponentStates();
+        // The exit ride has faded the capsule out: hide its sprites. The collider stays
+        // untouched so a late hit still judges for the whole miss window.
+        var exitFinished = DropNoteOffset.ComputeExitAlpha(Note) <= 0f;
+        if (exitFinished) Ring.enabled = Fill.enabled = false;
         if (Core == null) return;
-        if (!Note.IsCleared && Game.Time >= Note.Model.intro_time &&
+        if (!exitFinished && !Note.IsCleared && Game.Time >= Note.Model.intro_time &&
             Game.Time <= Note.Model.end_time + Note.MissThreshold)
         {
             Core.enabled = !Game.State.Mods.Contains(Mod.HideNotes);
@@ -115,6 +119,15 @@ public class DropClickNoteRenderer : ClassicClickNoteRenderer
     protected override void UpdateComponentOpacity()
     {
         base.UpdateComponentOpacity();
+        // Dim the whole capsule (Ring / Fill / Core) by the exit ride alpha. Writing the
+        // multiplied value back to EasedOpacity keeps Core, which only reads it, in sync.
+        var exitAlpha = DropNoteOffset.ComputeExitAlpha(Note);
+        if (exitAlpha < 1f)
+        {
+            EasedOpacity *= exitAlpha;
+            Ring.color = Ring.color.WithAlpha(EasedOpacity);
+            Fill.color = Fill.color.WithAlpha(EasedOpacity);
+        }
         // Core is always pure white — only alpha is modulated, no tint applied.
         if (Core != null) Core.color = Color.white.WithAlpha(EasedOpacity);
     }

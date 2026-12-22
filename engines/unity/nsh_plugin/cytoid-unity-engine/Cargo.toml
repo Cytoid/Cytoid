@@ -1,0 +1,85 @@
+[package]
+name = "cytoid-unity-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+keywords = ["nshm"]
+description = "Cytoid's Unity host bridge as an nshm: the v2 `cytoid.game-core.v2` protocol runtime, a mock engine, and the Android/iOS Unity backends."
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.1"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Android: the JNI host (`org.cytoid.gamecore.UnityAndroidHost` / `UnityHostCallback`).
+# Versions match `nsh-platform-android` 0.10.1 (`jni = ^0.21`, `ndk-context = ^0.1.1`) so the
+# app's Android runtime and this crate share one `jni` / `ndk-context`.
+[dev-dependencies]
+# `declarations` makes `Registry`'s TypeScript text in tests (`DECLARATIONS`).
+nsh-core = { version = "0.10.1", features = ["declarations"] }
+# Off the engine, nsh-core's timers are tokio's: `#[tokio::test]` drives a real
+# `wait_for_ready` timeout (same features nsh-core already builds tokio with).
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "0.10.1", default-features = false }
+jni = "0.21"
+ndk-context = "0.1.1"
+
+# iOS: UnityFramework is loaded dynamically (NSBundle + dlsym), so no linkage to it here.
+# Versions match `nsh-platform-ios` 0.10.1 (`objc2 = ^0.6.5`, `objc2-foundation = ^0.3.2`,
+# `objc2-ui-kit = ^0.3.2`).
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = { version = "0.6.5", features = ["relax-void-encoding"] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSDictionary", "NSEnumerator", "NSNotification", "NSObject", "NSSet", "NSString"] }
+objc2-ui-kit = { version = "0.3.2", features = ["UIApplication", "UIResponder", "UIScene", "UIScreen", "UIView", "UIWindow", "UIWindowScene", "objc2-core-foundation"] }
+libc = "0.2"
+
+# What the packaged Android app needs from this nshm (https://nsh.dev/docs/nshm.md).
+#
+# `libraries` are relative to this `Cargo.toml` and are NOT in git: `nsh run --target android`
+# and `nsh package --target android` stop, naming a missing file, until
+# `../tool/prepare_android_artifacts.sh` has copied the Unity AARs and compiled the JNI host
+# (`UnityHostCallback` + `UnityAndroidHost`) into `android/libs/cytoid-unity-callback.jar`.
+# Desktop `nsh check` / `nsh test` never read them (they run the mock engine), so a fresh
+# clone type-checks and tests before the artifacts are prepared.
+#
+# `cytoid-unity-core.aar` is the *sanitized* copy: its manifest has the `LAUNCHER`/`MAIN`
+# intent filter stripped from `me.tigerhix.cytoid.CytoidPluginActivity` because nsh 0.10.1's
+# manifest merger has no `tools:node="removeAll"` (a library carrying a merge rule stops the
+# build); the script rewrites the attributes instead (exported="false", excludeFromRecents,
+# singleTop, landscape, taskAffinity="").
+#
+# `extractNativeLibs`: Unity loads `libunity.so` / `libil2cpp.so` from the AAR's `jni/<abi>/`
+# through `System.loadLibrary`, so the app must extract native libraries. nsh reads that key only
+# from the app's `nsh.json` (`"android": { "extractNativeLibs": true }`, as the example sets it):
+# in a crate's `[package.metadata.nsh.android]` nsh 0.10.1 warns "`android.extractNativeLibs` is
+# not something this nsh reads: left out" (nsh-cli `module_meta.rs`), and the Unity AAR's own
+# `<application android:extractNativeLibs="true">` is dropped by the manifest merger, which keeps
+# the app's `<application>` attributes.
+#
+# iOS: `UnityFramework.framework` is a dynamic framework loaded at run time (NSBundle), so nothing
+# links it here; `../tool/embed_ios_unity_framework.sh` copies it into the built `.app/Frameworks/`
+# because `nsh package` does not embed dynamic frameworks itself.
+[package.metadata.nsh.android]
+permissions = [
+  "android.permission.VIBRATE",
+  "android.permission.INTERNET",
+]
+libraries = [
+  "android/libs/cytoid-unity-core.aar",
+  "android/libs/CytoidPlugin.aar",
+  "android/libs/NativeAudio.aar",
+  "android/libs/cytoid-unity-callback.jar",
+]
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+# The protocol wire is JSON objects built by hand; explicitness beats cleverness here.
+too_many_arguments = "allow"

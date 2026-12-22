@@ -1,0 +1,17 @@
+# `cargo check --target <android>` run inside this crate: the huacnlee/cargo fork links
+# cdylib dependencies (nsh-platform-android's libnsh.so) even to check them, which takes a
+# cross linker. Upstream cargo only checks, and nsh's own builds set the NDK's clang as the
+# linker themselves, so this file matters only for a standalone cargo run in this directory
+# (cargo discovers it from the working directory upward; nsh's generated workspaces and the
+# apps that add this nshm by path never see it). The wrappers find the NDK as nsh does.
+[target.aarch64-linux-android]
+linker = "../tool/android-linker/aarch64-linux-android"
+
+[target.armv7-linux-androideabi]
+linker = "../tool/android-linker/armv7-linux-androideabi"
+
+[target.x86_64-linux-android]
+linker = "../tool/android-linker/x86_64-linux-android"
+
+[target.i686-linux-android]
+linker = "../tool/android-linker/i686-linux-android"

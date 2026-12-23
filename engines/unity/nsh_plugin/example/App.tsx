@@ -1,408 +1,127 @@
-import { mount, Scroll, signal, Text, View } from "nsh";
+/**
+ * The Cytoid Unity engine playground (`flutter_plugin/example/lib/src/app.dart`):
+ * five destinations (Play, Tier, Mods, Settings, Logs) under a responsive
+ * Material 3 navigation suite, plus the game and result routes a play goes
+ * through. The whole app shares one `AppState` (`src/app_state.ts`).
+ */
+import type { JSX } from "nsh";
+import { mount, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { UnityEngine } from "cytoid-unity-engine";
 import {
-  buildRealLevelLaunch,
-  envelope,
-  healthCheck,
-  LEVEL_8BIT_ADVENTURER,
-  LEVEL_OFFSET_GUIDE,
-  parseEnvelope,
-  PlaySession,
-  summarize,
-  VALID_LAUNCH,
-  type Envelope,
-  type RuntimeStatus,
-  type SampleLevelConfig,
-} from "./src/protocol";
+  createColorScheme,
+  MaterialThemeProvider,
+  NavigationSuite,
+  schemeTheme,
+  SnackbarHost,
+  useWindowSizeClass,
+  type NavigationSuiteItem,
+} from "nsh-material";
+import { app } from "./src/app_state";
+import { ICONS } from "./src/icons";
+import { LevelSelectScreen } from "./src/screens/level_select_screen";
+import { ModsSelectionScreen } from "./src/screens/mods_selection_screen";
+import { SettingsScreen } from "./src/screens/settings_screen";
+import { TierStageDebugScreen } from "./src/screens/tier_stage_debug_screen";
+import { UnityLogsScreen } from "./src/screens/unity_logs_screen";
+import { GameSessionScreen } from "./src/screens/game_session_screen";
+import { ResultScreen } from "./src/screens/result_screen";
 
-const engine = UnityEngine;
+/** Cytoid's seed (`ColorScheme.fromSeed(0xff00a8a8)`, the Material tonal-spot variant). */
+const COLOR_SCHEME = createColorScheme("#00a8a8");
+/** Dark Material 3, as the Flutter `ThemeData(brightness: Brightness.dark)`. */
+const THEME = schemeTheme(COLOR_SCHEME, "dark");
 
-interface LogRow {
-  summary: string;
-  detail: string;
-}
+/** `scaffoldBackgroundColor` of the Flutter theme. */
+const SCAFFOLD_BACKGROUND = "#101415";
 
-const logs = signal<LogRow[]>([]);
-const status = signal<RuntimeStatus | null>(readStatus());
-const difficulty = signal<"easy" | "hard" | "extreme">("easy");
-let activeSession: PlaySession | null = null;
-/** While a PlaySession's hooks log every inbound envelope, skip the module listener's copy. */
-let sessionHooksLogging = false;
+const DESTINATIONS: NavigationSuiteItem[] = [
+  { id: "play", label: "Play", icon: ICONS.musicNote, accessibilityLabel: "Play" },
+  { id: "tier", label: "Tier", icon: ICONS.militaryTech, accessibilityLabel: "Tier" },
+  { id: "mods", label: "Mods", icon: ICONS.extension, accessibilityLabel: "Mods" },
+  { id: "settings", label: "Settings", icon: ICONS.tune, accessibilityLabel: "Settings" },
+  { id: "logs", label: "Logs", icon: ICONS.receiptLong, accessibilityLabel: "Logs" },
+];
 
-function readStatus(): RuntimeStatus | null {
-  try {
-    return JSON.parse(engine.queryRuntimeStatus()) as RuntimeStatus;
-  } catch {
-    return null;
-  }
-}
+// Registered at module scope (before mount) so the engine's pre-listener buffer
+// replays into the log store and the runtime status, and so the back button is
+// the app's (`PopScope.canPop = false` + `_handleRootBack`).
+UnityEngine.on("message", app.handleEngineMessage);
+BackHandler.on("press", () => app.handleBackPress());
+app.bootstrapEngine();
 
-function refreshStatus(): void {
-  status.set(readStatus());
-}
-
-function appendLog(summary: string, detail: string): void {
-  logs.update((rows) => [{ summary, detail }, ...rows].slice(0, 200));
-}
-
-function errorText(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String((error as { message?: unknown }).message ?? error);
-  }
-  return String(error);
-}
-
-function logOutbound(e: Envelope): void {
-  appendLog(summarize("out", e), JSON.stringify(e, null, 2));
-  refreshStatus();
-}
-
-async function guarded(action: () => void | Promise<void>): Promise<void> {
-  try {
-    await action();
-  } catch (error) {
-    appendLog("✗ " + errorText(error), "");
-  } finally {
-    refreshStatus();
-  }
-}
-
-function handleEngineMessage(message: string): void {
-  const e = parseEnvelope(message);
-  if (!e) {
-    appendLog("⚠ unparsed inbound", message);
-    refreshStatus();
-    return;
-  }
-  if (!sessionHooksLogging) {
-    appendLog(summarize("in", e), JSON.stringify(e, null, 2));
-  }
-  refreshStatus();
-}
-
-// Registered at module scope (before mount) so the engine's pre-listener
-// buffer replays into the wire log and the status card.
-engine.on("message", handleEngineMessage);
-
-function scoreSummary(result: {
-  score?: { score?: number; accuracy?: number; maxCombo?: number };
-}): string {
-  const parts: string[] = [];
-  const score = result.score;
-  if (score) {
-    if (typeof score.score === "number") parts.push(" score=" + score.score);
-    if (typeof score.accuracy === "number") parts.push(" accuracy=" + score.accuracy);
-    if (typeof score.maxCombo === "number") parts.push(" maxCombo=" + score.maxCombo);
-  }
-  return parts.join("");
-}
-
-async function startRuntime(): Promise<void> {
-  engine.ensureRuntimeStarted();
-  refreshStatus();
-  if (readStatus()?.state === "suspended") {
-    // nsh 0.10.1's mock resumes a suspended engine on showGameSurface().
-    await engine.showGameSurface();
-    refreshStatus();
-  }
-  await engine.waitForReady(5000);
-  refreshStatus();
-}
-
-function sendHealthCheck(): void {
-  const e = healthCheck(status()?.activeSessionId ?? null);
-  logOutbound(e);
-  engine.send(JSON.stringify(e));
-  refreshStatus();
-}
-
-async function startSession(): Promise<void> {
-  await engine.waitForReady(3000);
-  const session = new PlaySession(
-    engine,
-    { pollIntervalMs: 10_000 },
-    {
-      onSend: (e) => {
-        logOutbound(e);
-      },
-      onInbound: (e) => {
-        appendLog(summarize("in", e), JSON.stringify(e, null, 2));
-        refreshStatus();
-      },
-    },
-  );
-  activeSession = session;
-  sessionHooksLogging = true;
-  try {
-    const result = await session.run(VALID_LAUNCH);
-    appendLog(
-      "✓ session " + result.sessionId + " " + result.outcome.kind + scoreSummary(result),
-      "",
-    );
-  } finally {
-    sessionHooksLogging = false;
-    if (activeSession === session) activeSession = null;
-    refreshStatus();
-  }
-}
-
-async function playSampleLevel(level: SampleLevelConfig, chartDifficulty: string): Promise<void> {
-  let session: PlaySession | null = null;
-  try {
-    const vfsUri = engine.materializeAssetDir(level.assetPrefix, level.destSubdir);
-    appendLog(`→ vfs ${vfsUri}`, "");
-    engine.ensureRuntimeStarted();
-    refreshStatus();
-    await engine.showGameSurface();
-    refreshStatus();
-    await engine.waitForReady(15_000);
-    refreshStatus();
-    session = new PlaySession(
-      engine,
-      { pollIntervalMs: 10_000, firstTimeoutMs: 30_000, steadyTimeoutMs: 10_000 },
-      {
-        onSend: (e) => {
-          logOutbound(e);
-        },
-        onInbound: (e) => {
-          appendLog(summarize("in", e), JSON.stringify(e, null, 2));
-          refreshStatus();
-        },
-      },
-    );
-    activeSession = session;
-    sessionHooksLogging = true;
-    const result = await session.run(
-      buildRealLevelLaunch(level, chartDifficulty, vfsUri, "practice"),
-    );
-    appendLog(
-      "✓ session " + result.sessionId + " " + result.outcome.kind + scoreSummary(result),
-      "",
-    );
-  } finally {
-    sessionHooksLogging = false;
-    engine.hideGameSurface();
-    if (activeSession === session) activeSession = null;
-    refreshStatus();
-  }
-}
-
-function cancelSession(): void {
-  if (!activeSession) return;
-  activeSession.cancel("userBack");
-  refreshStatus();
-}
-
-function startBadSession(): void {
-  const bad = { ...VALID_LAUNCH, mode: "standard" };
-  const e = envelope("session.start", bad);
-  logOutbound(e);
-  engine.send(JSON.stringify(e));
-  refreshStatus();
-}
-
-async function showSurface(): Promise<void> {
-  await engine.showGameSurface();
-  refreshStatus();
-}
-
-function hideSurface(): void {
-  engine.hideGameSurface();
-  refreshStatus();
-}
-
-function clearLog(): void {
-  logs.set([]);
-  refreshStatus();
-}
-
-function ActionButton(props: { label: string; onPress: () => void }) {
-  return (
-    <View
-      onPress={props.onPress}
-      role="button"
-      accessibilityLabel={props.label}
-      style={{
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 8,
-        backgroundColor: "#2563eb",
-      }}
-    >
-      <Text style={{ color: "#ffffff", fontSize: 14, fontWeight: "600" }}>
-        {props.label}
-      </Text>
-    </View>
-  );
-}
-
-function App() {
+function ScreenFrame(props: { children?: JSX.Element }) {
   return (
     <View
       style={{
         flex: 1,
+        backgroundColor: SCAFFOLD_BACKGROUND,
         paddingTop: "env(safe-area-inset-top)",
         paddingRight: "env(safe-area-inset-right)",
         paddingBottom: "env(safe-area-inset-bottom)",
         paddingLeft: "env(safe-area-inset-left)",
-        backgroundColor: "#0b1020",
       }}
     >
-      <View style={{ flex: 1, padding: 12, gap: 10 }}>
-        <Text style={{ color: "#f8fafc", fontSize: 20, fontWeight: "bold" }}>
-          Cytoid Unity Engine
-        </Text>
-
-        <View
-          style={{
-            padding: 12,
-            borderRadius: 10,
-            backgroundColor: "#111827",
-            borderWidth: 1,
-            borderColor: "#1f2937",
-            gap: 4,
-          }}
-        >
-          <Text style={{ color: "#e2e8f0", fontSize: 13 }}>
-            {"engine: " + engine.getEngineMode()}
-          </Text>
-          <Text style={{ color: "#e2e8f0", fontSize: 13 }}>
-            {"state: " + (status()?.state ?? "unavailable")}
-          </Text>
-          <Text style={{ color: "#e2e8f0", fontSize: 13 }}>
-            {"generation: " + (status()?.generation ?? 0)}
-          </Text>
-          <Text style={{ color: "#e2e8f0", fontSize: 13 }}>
-            {"session: " + (status()?.activeSessionId ?? "none")}
-          </Text>
-        </View>
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <ActionButton
-            label="Start Runtime"
-            onPress={() => {
-              void guarded(startRuntime);
-            }}
-          />
-          <ActionButton
-            label="Health Check"
-            onPress={() => {
-              void guarded(sendHealthCheck);
-            }}
-          />
-          <ActionButton
-            label="Start Session"
-            onPress={() => {
-              void guarded(startSession);
-            }}
-          />
-          <ActionButton
-            label="Start Bad Session"
-            onPress={() => {
-              void guarded(startBadSession);
-            }}
-          />
-          <ActionButton
-            label="Cancel Session"
-            onPress={() => {
-              void guarded(cancelSession);
-            }}
-          />
-          <ActionButton
-            label="Show Surface"
-            onPress={() => {
-              void guarded(showSurface);
-            }}
-          />
-          <ActionButton
-            label="Hide Surface"
-            onPress={() => {
-              void guarded(hideSurface);
-            }}
-          />
-          <ActionButton
-            label="Clear Log"
-            onPress={() => {
-              void guarded(clearLog);
-            }}
-          />
-        </View>
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <ActionButton
-            label="Play 8bit Adventurer"
-            onPress={() => {
-              void guarded(() =>
-                playSampleLevel(LEVEL_8BIT_ADVENTURER, difficulty()),
-              );
-            }}
-          />
-          <ActionButton
-            label="Play Offset Guide"
-            onPress={() => {
-              void guarded(() => playSampleLevel(LEVEL_OFFSET_GUIDE, "extreme"));
-            }}
-          />
-        </View>
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <ActionButton
-            label="Easy"
-            onPress={() => {
-              difficulty.set("easy");
-            }}
-          />
-          <ActionButton
-            label="Hard"
-            onPress={() => {
-              difficulty.set("hard");
-            }}
-          />
-          <ActionButton
-            label="Extreme"
-            onPress={() => {
-              difficulty.set("extreme");
-            }}
-          />
-          <Text style={{ color: "#94a3b8", fontSize: 12, alignSelf: "center" }}>
-            {"8bit difficulty: " + difficulty()}
-          </Text>
-        </View>
-
-        <View
-          style={{
-            flex: 1,
-            borderRadius: 10,
-            backgroundColor: "#0f172a",
-            borderWidth: 1,
-            borderColor: "#1f2937",
-            overflow: "hidden",
-          }}
-        >
-          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 8 }}>
-            <Each of={logs()} key="index">
-              {(row) => (
-                <View
-                  style={{
-                    paddingVertical: 4,
-                    borderBottomWidth: 1,
-                    borderBottomColor: "#1e293b",
-                    gap: 2,
-                  }}
-                >
-                  <Text style={{ color: "#e2e8f0", fontSize: 12, fontWeight: "600" }}>
-                    {row().summary}
-                  </Text>
-                  <Text style={{ color: "#94a3b8", fontSize: 10 }}>{row().detail}</Text>
-                </View>
-              )}
-            </Each>
-          </Scroll>
-        </View>
-      </View>
+      {props.children}
     </View>
+  );
+}
+
+function Home() {
+  return (
+    <NavigationSuite
+      testID="nav"
+      items={DESTINATIONS}
+      value={app.destination()}
+      onChange={(id) => app.setDestination(id)}
+    >
+      <If when={app.destination() === "play"}>
+        <LevelSelectScreen app={app} />
+      </If>
+      <If when={app.destination() === "tier"}>
+        <TierStageDebugScreen app={app} />
+      </If>
+      <If when={app.destination() === "mods"}>
+        <ModsSelectionScreen app={app} />
+      </If>
+      <If when={app.destination() === "settings"}>
+        <SettingsScreen app={app} />
+      </If>
+      <If when={app.destination() === "logs"}>
+        <UnityLogsScreen app={app} />
+      </If>
+    </NavigationSuite>
+  );
+}
+
+function App() {
+  // Above the bottom navigation bar on compact windows; at the edge otherwise.
+  const sizeClass = useWindowSizeClass();
+  return (
+    <MaterialThemeProvider reference={THEME.reference} system={THEME.system}>
+      <View style={{ flex: 1, backgroundColor: SCAFFOLD_BACKGROUND }}>
+        <If when={app.route().kind === "home"}>
+          <ScreenFrame>
+            <Home />
+          </ScreenFrame>
+        </If>
+        {/* The game route is a full-screen black handoff (no safe-area chrome). */}
+        <If when={app.route().kind === "game"}>
+          <GameSessionScreen app={app} />
+        </If>
+        <If when={app.route().kind === "result"}>
+          <ScreenFrame>
+            <ResultScreen app={app} />
+          </ScreenFrame>
+        </If>
+        <SnackbarHost
+          testID="snackbar-host"
+          queue={app.snackbars()}
+          onDismiss={(id) => app.dismissSnackbar(id)}
+          style={{ bottom: sizeClass() === "compact" ? 96 : 16 }}
+        />
+      </View>
+    </MaterialThemeProvider>
   );
 }
 

@@ -7,6 +7,10 @@
   "dependencies": {
     "cytoid-unity-engine": {
       "path": "../cytoid-unity-engine"
+    },
+    "nsh-material": {
+      "github": "Teages/nsh-material",
+      "version": "^0.1.0"
     }
   },
   "android": {

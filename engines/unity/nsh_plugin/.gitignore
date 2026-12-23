@@ -1,0 +1,14 @@
+# Generated Unity artifacts and build output.
+#
+# `cytoid-unity-engine/android/libs/` holds the AARs copied from ../.cytoid_game_core/artifacts/unity/android, the sanitized
+# cytoid-unity-core.aar and the compiled cytoid-unity-callback.jar that
+# `tool/prepare_android_artifacts.sh` makes: `nsh run --target android` and `nsh package --target
+# android` need them. `.cytoid_game_core/` holds the sanitized AAR copy; `target/` and `.nsh/` are
+# Cargo's and nsh's.
+.cytoid_game_core/
+target/
+.nsh/
+# An nshm is a library: its lock file is not committed (nsh pins nshm versions in the app's nsh.lock).
+cytoid-unity-engine/Cargo.lock
+**/android/libs/*.aar
+**/android/libs/*.jar

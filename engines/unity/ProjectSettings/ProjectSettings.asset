@@ -165,9 +165,9 @@ PlayerSettings:
   androidMaxAspectRatio: 2.1
   androidMinAspectRatio: 1
   applicationIdentifier:
-    Android: com.example.cytoid_flutter.unity
+    Android: org.cytoid.gamecore.unity
     Standalone: com.Company.ProductName
-    iPhone: com.example.cytoid-flutter.unity
+    iPhone: org.cytoid.gamecore.unity
   buildNumber:
     Standalone: 0
     VisionOS: 0
@@ -858,7 +858,7 @@ PlayerSettings:
     33: DOTWEEN
     4: DOTWEEN
     7: DOTWEEN
-    Android: DOTWEEN;CYTOID_FLUTTER_HOST
+    Android: DOTWEEN;CYTOID_BRIDGE_HOST
     EmbeddedLinux: DOTWEEN
     GameCoreScarlett: DOTWEEN
     GameCoreXboxOne: DOTWEEN
@@ -872,7 +872,7 @@ PlayerSettings:
     WebGL: DOTWEEN
     Windows Store Apps: DOTWEEN
     XboxOne: DOTWEEN
-    iPhone: DOTWEEN;CYTOID_FLUTTER_HOST
+    iPhone: DOTWEEN;CYTOID_BRIDGE_HOST
     tvOS: DOTWEEN
   additionalCompilerArguments: {}
   platformArchitecture:

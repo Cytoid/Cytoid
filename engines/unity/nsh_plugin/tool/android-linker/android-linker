@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The Android cross linker cargo runs for this crate's `cargo check --target <android>`
+# (cytoid-unity-engine/.cargo/config.toml names this script through symlinks named by
+# target triple). It finds the NDK's clang the way nsh does: $ANDROID_NDK_HOME, else the
+# newest NDK of the SDK ($ANDROID_HOME, $ANDROID_SDK_ROOT, ~/Library/Android/sdk,
+# ~/Android/Sdk). Only the huacnlee/cargo fork needs it: that fork links cdylib
+# dependencies (nsh-platform-android's libnsh.so) even to check them, while upstream cargo
+# and nsh's own builds (which set CARGO_TARGET_<TRIPLE>_LINKER) do not.
+set -euo pipefail
+
+triple=$(basename "$0")
+MIN_SDK=26
+case "$triple" in
+  aarch64-linux-android) clang_target="aarch64-linux-android" ;;
+  armv7-linux-androideabi) clang_target="armv7a-linux-androideabi" ;;
+  x86_64-linux-android) clang_target="x86_64-linux-android" ;;
+  i686-linux-android) clang_target="i686-linux-android" ;;
+  *) echo "android-linker: unknown target triple '$triple'" >&2; exit 2 ;;
+esac
+
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -z "$sdk" ]; then
+  if [ "$(uname)" = "Darwin" ]; then sdk="$HOME/Library/Android/sdk"; else sdk="$HOME/Android/Sdk"; fi
+fi
+ndk="${ANDROID_NDK_HOME:-}"
+if [ -z "$ndk" ]; then
+  ndk=$(ls -d "$sdk"/ndk/*/ 2>/dev/null | sort -V | tail -1)
+  ndk=${ndk%/}
+fi
+host_dir=$(uname -s)/$(uname -m)
+case "$host_dir" in
+  Darwin/arm64) host="darwin-x86_64" ;; # the NDK ships only the x86_64 prebuilt on macOS
+  Darwin/x86_64) host="darwin-x86_64" ;;
+  Linux/x86_64) host="linux-x86_64" ;;
+  *) echo "android-linker: unsupported host $host_dir" >&2; exit 2 ;;
+esac
+clang="$ndk/toolchains/llvm/prebuilt/$host/bin/${clang_target}${MIN_SDK}-clang"
+if [ ! -x "$clang" ]; then
+  echo "android-linker: NDK clang not found: $clang (set ANDROID_NDK_HOME or ANDROID_HOME)" >&2
+  exit 2
+fi
+exec "$clang" "$@"

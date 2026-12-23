@@ -12,14 +12,14 @@ The mock engine exists for two different use cases:
 
 1. **Automated tests**
    - Simulate Unity responses deterministically.
-   - Exercise Flutter session orchestration, routing, settings application,
+   - Exercise host session orchestration, routing, settings application,
      error handling, result handling, and log handling without starting Unity.
    - Produce predictable outcomes that can be asserted in unit, widget, and
      integration tests.
 2. **Non-Unity UI development**
-   - Act as a placeholder runtime while developing Flutter UI in environments
-     where Unity is unavailable or undesirable, such as Flutter Web or desktop
-     UI work.
+   - Act as a placeholder runtime while developing host UI in environments
+     where Unity is unavailable or undesirable, such as desktop or Simulator UI
+     work.
    - Reduce simulator/device pressure during ordinary UI development.
    - Let result screens, loading screens, tier flows, settings screens, and
      error states be developed without Unity artifacts.
@@ -30,61 +30,55 @@ anti-cheat behavior.
 
 ## Current Implementation
 
-Current native mock implementations:
-
-- Android:
-  `engines/unity/flutter_plugin/android/src/main/kotlin/org/cytoid/gamecore/MockGameCoreBridge.kt`
-- iOS:
-  `engines/unity/flutter_plugin/ios/cytoid_game_core/Sources/cytoid_game_core/MockGameCoreBridge.swift`
+The mock engine is a single pure-Rust implementation:
+`engines/unity/nsh_plugin/cytoid-unity-engine/src/mock_bridge.rs`.
 
 Current activation:
 
-- Android uses the mock when the Unity AAR is not available at Gradle
-  configuration time or Unity player classes cannot be found.
-- iOS uses the mock when `UnityFramework.xcframework` is not available. iOS
-  Simulator also uses the mock because the current Unity iOS artifact is
-  device-only.
+The nshm selects the mock when no Unity backend is available: desktop
+`nsh check` / `nsh test`, and the iOS Simulator (the current Unity iOS artifact
+is device-only). Android/iOS device builds use the Unity backend when the core
+artifacts are present (Android via
+`engines/unity/nsh_plugin/tool/prepare_android_artifacts.sh`, iOS via
+`engines/unity/nsh_plugin/tool/embed_ios_unity_framework.sh`).
 
 Current behavior:
 
-- Emits `game.ready` after a short platform-specific delay.
-- Responds to `bridge.status`.
-- Echoes `bridge.ping` as `game.pong`.
-- Acknowledges `bridge.settings.update` with `applied: true`.
-- Responds to `bridge.play.end` with `game.play.ended`.
-- Emits synthetic `game.logs.batch`.
-- Responds to `bridge.play.start` with `game.play.result`.
-- v1 "Standard" sessions (v2 `mode = "ranked"`) currently return a fixed failure:
-  `error = "Unity artifact not mounted"`.
-- Tier sessions return a synthetic success:
-  `finalHealth ~= initialHealth * 0.85`,
-  `endingCombo = initialCombo + 50`.
+- Emits `engine.ready` after 150 ms.
+- Emits `session.started` immediately for a valid `session.start`.
+- Emits `logs.batch` after 600 ms.
+- Returns a `session.result` with `outcome.kind = "completed"` and score 950000
+  after 900 ms.
+- Returns a `session.result` with `outcome.kind = "cancelled"` on cancel.
+- Returns a `calibration` outcome with zero offsets for calibration modes.
+- Returns a `tier` block for tier sessions.
+- Returns structured rejections for invalid `session.start` payloads.
+- Responds to `health.check` with `health.ok`.
+- Responds to `settings.apply` with `settings.applied`.
 
-This behavior is useful as a protocol smoke fake, but it is not enough for the
-desired automated test and non-Unity UI development workflows.
+The mock is still fixed-behavior rather than scenario-driven, so the scenario
+model below remains the target.
 
 ## Desired Architecture
 
-The mock should be a first-class runtime implementation behind the same public
-Flutter-facing interface as the Unity runtime.
+The mock should be a first-class runtime implementation behind the same
+host-facing `UnityEngine` module interface as the Unity backends.
 
 Recommended layers:
 
 ```text
-Flutter app / tests
-  -> GameCoreClient interface
-     -> NativeUnityGameCoreClient
-     -> MockGameCoreClient
-        -> Scenario-driven mock runtime
+Host app / tests (nsh, TSX)
+  -> cytoid-unity-engine nshm (`UnityEngine` module)
+     -> Android / iOS Unity backends
+     -> MockGameCoreBridge (pure Rust; scenario-driven target)
 ```
 
-The important distinction is that the desired UI-development mock should not
-depend on Android or iOS native plugin code. It should be available as a pure
-Dart implementation so Flutter Web, widget tests, and desktop UI previews can
-use it.
+The important distinction is that the mock should not depend on Android or iOS
+native code. It is available as a pure Rust implementation (`mock_bridge.rs`)
+so desktop `nsh check` / `nsh test` and UI previews can use it.
 
-Native Android/iOS mocks can still exist, but they should share scenarios and
-fixtures with the pure Dart mock so behavior does not drift.
+Platform backends should share scenarios and fixtures with the pure Rust mock
+so behavior does not drift.
 
 ## Runtime Profiles
 
@@ -119,7 +113,7 @@ For UI development.
 
 Expected behavior:
 
-- safe to use in Flutter Web or desktop development.
+- safe to use in desktop or Simulator development.
 - can add small realistic delays for loading/result transitions.
 - can produce plausible but clearly synthetic results.
 - can cycle through configured scenarios from a debug menu.
@@ -185,7 +179,7 @@ Suggested scenario shape:
 }
 ```
 
-Scenarios should be serializable fixtures so Dart tests, native mock tests, and
+Scenarios should be serializable fixtures so host tests, nshm tests, and
 manual debug tools can use the same inputs.
 
 ## Required Scenarios
@@ -405,25 +399,24 @@ The mock engine should not:
 
 ## Implementation Plan
 
-1. Introduce a Flutter-facing `GameCoreClient` or runtime abstraction that can
-   be backed by native Unity or a pure Dart mock.
-2. Implement `MockGameCoreClient` in Dart for widget tests, Flutter Web, and
-   desktop UI development.
+1. Keep the mock behind the same host-facing `UnityEngine` module interface as
+   the Unity backends (`bridge.rs` backend trait).
+2. Make `mock_bridge.rs` scenario-driven instead of fixed-behavior.
 3. Define reusable scenario fixtures.
-4. Update Android and iOS native mocks to consume the same scenario model where
-   practical, or at least mirror the same canonical outcomes.
-5. Add tests that assert mock and Unity-facing Dart models use the same result
-   shapes.
-6. Add a debug UI indicator for engine mode and scenario name.
-7. When protocol v2 lands, update all mock implementations before or alongside
-   Unity.
+4. Mirror the canonical outcomes in the example app's tests.
+5. Add tests asserting mock and Unity paths produce the same result shapes
+   (`protocol.rs` envelopes).
+6. Keep a debug UI indicator for engine mode and scenario name (the example
+   shows a `MOCK ENGINE` badge).
+7. Protocol v2 is current — update the mock alongside Unity.
 
 ## Risks If Not Fixed
 
-- Developers may build UI against the current fixed-failure v1 Standard mock (v2 `ranked` mode) and
-  discover missing result states late.
-- Flutter Web UI development will not benefit from the native mock because it is
-  Android/iOS-only.
+- Developers may build UI against the current fixed-behavior mock and discover
+  missing result states late.
+- Desktop UI development would have no mock if it were native-only; the
+  pure-Rust mock avoids this, but only as long as it stays in lockstep with
+  Unity.
 - iOS Simulator success can be mistaken for Unity success.
 - Android/iOS mock behavior may drift and produce platform-specific test
   assumptions.

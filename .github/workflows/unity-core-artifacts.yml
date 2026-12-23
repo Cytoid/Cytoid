@@ -1,0 +1,173 @@
+name: Unity Core Artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_ios:
+        description: Build iOS UnityFramework.xcframework after Unity export
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  UNITY_VERSION: 6000.0.75f1
+  UNITY_PROJECT_PATH: engines/unity
+  UNITY_TOOL_PATH: engines/unity/tool
+  CORE_ARTIFACTS_PATH: engines/unity/.cytoid_game_core
+
+jobs:
+  android:
+    name: Android AAR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+
+      - name: Restore Unity Library cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: Library-Android-${{ env.UNITY_VERSION }}-${{ hashFiles('engines/unity/Assets/**', 'engines/unity/Packages/**', 'engines/unity/ProjectSettings/**') }}
+          restore-keys: |
+            Library-Android-${{ env.UNITY_VERSION }}-
+            Library-Android-
+
+      - name: Install private vendor assets
+        env:
+          CYTOID_VENDOR_ARCHIVE: ${{ secrets.CYTOID_VENDOR_ARCHIVE_URL }}
+          CYTOID_VENDOR_ARCHIVE_SHA256: ${{ secrets.CYTOID_VENDOR_ARCHIVE_SHA256 }}
+        run: ${{ env.UNITY_TOOL_PATH }}/install_vendor_from_archive.sh
+
+      - name: Export and package Android Unity library
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          targetPlatform: Android
+          buildMethod: CytoidCoreBuild.ExportAndroidLibrary
+          allowDirtyBuild: true
+          # CytoidCoreBuild uses EditorApplication.update + EditorApplication.Exit(0)
+          # to pump script compilation async. -quit would exit before that fires.
+          manualExit: true
+
+      - name: Write artifact manifest
+        env:
+          MANIFEST_PLATFORM: android
+          MANIFEST_VERSION: '0.1.0'
+        run: ${{ env.UNITY_TOOL_PATH }}/write_manifest.sh
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cytoid-game-core-android
+          path: |
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/android/
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/manifest.android.json
+          if-no-files-found: error
+
+  ios-export:
+    name: iOS Unity export
+    runs-on: ubuntu-latest
+    if: inputs.build_ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+
+      - name: Restore Unity Library cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: Library-iOS-${{ env.UNITY_VERSION }}-${{ hashFiles('engines/unity/Assets/**', 'engines/unity/Packages/**', 'engines/unity/ProjectSettings/**') }}
+          restore-keys: |
+            Library-iOS-${{ env.UNITY_VERSION }}-
+            Library-iOS-
+
+      - name: Install private vendor assets
+        env:
+          CYTOID_VENDOR_ARCHIVE: ${{ secrets.CYTOID_VENDOR_ARCHIVE_URL }}
+          CYTOID_VENDOR_ARCHIVE_SHA256: ${{ secrets.CYTOID_VENDOR_ARCHIVE_SHA256 }}
+        run: ${{ env.UNITY_TOOL_PATH }}/install_vendor_from_archive.sh
+
+      - name: Export iOS UnityLibrary Xcode project
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ env.UNITY_VERSION }}
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          targetPlatform: iOS
+          buildMethod: CytoidCoreBuild.ExportIOSLibraryWithoutPackaging
+          allowDirtyBuild: true
+          # CytoidCoreBuild uses EditorApplication.update + EditorApplication.Exit(0)
+          # to pump script compilation async. -quit would exit before that fires.
+          manualExit: true
+
+      - name: Upload iOS Unity export
+        uses: actions/upload-artifact@v4
+        with:
+          name: cytoid-game-core-ios-export
+          path: ${{ env.CORE_ARTIFACTS_PATH }}/exports/ios/UnityLibrary/
+          if-no-files-found: error
+
+  ios-package:
+    name: iOS XCFramework
+    runs-on: macos-15
+    needs: ios-export
+    if: inputs.build_ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download iOS Unity export
+        uses: actions/download-artifact@v4
+        with:
+          name: cytoid-game-core-ios-export
+          path: ${{ env.CORE_ARTIFACTS_PATH }}/exports/ios/UnityLibrary
+
+      - name: Build UnityFramework.xcframework
+        run: ${{ env.UNITY_TOOL_PATH }}/build_unity_ios_framework.sh
+
+      - name: Zip XCFramework
+        run: ditto -c -k --sequesterRsrc --keepParent ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/ios/UnityFramework.xcframework ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/ios/UnityFramework.xcframework.zip
+
+      - name: Write artifact manifest
+        env:
+          MANIFEST_PLATFORM: ios
+          MANIFEST_VERSION: '0.1.0'
+        run: ${{ env.UNITY_TOOL_PATH }}/write_manifest.sh
+
+      - name: Upload iOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cytoid-game-core-ios
+          path: |
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/ios/UnityFramework.framework/
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/ios/UnityFramework.xcframework/
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/unity/ios/UnityFramework.xcframework.zip
+            ${{ env.CORE_ARTIFACTS_PATH }}/artifacts/manifest.ios.json
+          if-no-files-found: error

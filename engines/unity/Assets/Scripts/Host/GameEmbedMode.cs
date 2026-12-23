@@ -6,7 +6,7 @@ public enum GameEmbedModeKind
 
 public static class GameEmbedMode
 {
-#if CYTOID_FLUTTER_HOST
+#if CYTOID_BRIDGE_HOST
     private const bool CompileTimeBridgeEmbedded = true;
 #else
     private const bool CompileTimeBridgeEmbedded = false;

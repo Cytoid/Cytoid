@@ -13,7 +13,7 @@ using UnityEngine;
 /// (do NOT pass -quit; this method calls EditorApplication.Exit after async work
 /// completes. With -quit, Unity exits before EditorApplication.update fires.)
 ///
-/// Prerequisite: launch with CYTOID_FLUTTER_HOST stripped from the scripting
+/// Prerequisite: launch with CYTOID_BRIDGE_HOST stripped from the scripting
 /// defines (the committed Android/iOS defines enable bridge-embedded mode, which
 /// disables the standalone debug navigation). Phase state is tracked in
 /// SessionState because entering play mode triggers a domain reload that resets
@@ -94,7 +94,7 @@ public static class DebugPlayThrough
             return;
         }
 
-        // DebugNavigationController disables itself under CYTOID_FLUTTER_HOST; the
+        // DebugNavigationController disables itself under CYTOID_BRIDGE_HOST; the
         // batch run always targets the standalone flow.
         foreach (var behaviour in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
         {

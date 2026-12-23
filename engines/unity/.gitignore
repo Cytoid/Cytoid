@@ -112,8 +112,8 @@ InitTestScene*.unity*
 .build/
 .swiftpm/
 
-# Flutter plugin local build outputs
-flutter_plugin/example/android/build/
+# Unity core local exports, build caches, and packaged artifacts
+/.cytoid_game_core/
 
 # opencode
 .sisyphus/*

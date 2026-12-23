@@ -12,7 +12,7 @@ using UnityEngine.Networking;
 
 /// <summary>
 /// Minimal local level loader for standalone/editor debugging.
-/// Bridge-embedded sessions receive validated metadata and a local VFS root from Flutter.
+/// Bridge-embedded sessions receive validated metadata and a local VFS root from the bridge host.
 /// </summary>
 public class LevelManager
 {

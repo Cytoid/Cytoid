@@ -8,48 +8,48 @@ using UnityEditor.Callbacks;
 using UnityEngine;
 
 /// <summary>
-/// Unity editor and batchmode entry points for cytoid_game_core plugin artifacts only.
+/// Unity editor and batchmode entry points for the host-agnostic Unity core artifacts
+/// (Android AAR export + iOS UnityFramework). Hosts embed the artifacts; Unity knows
+/// nothing about which host (NSH, or another bridge implementation) consumes them.
 /// </summary>
 public static class CytoidCoreBuild
 {
     /// <summary>
-    /// Android library module id for Unity-as-Library exports embedded in the Flutter app.
-    /// Intentionally distinct from the Flutter applicationId (<see cref="FlutterHostApplicationId"/>).
+    /// Android library module id / iOS bundle id for Unity-as-Library exports embedded in a bridge host.
+    /// Intentionally distinct from the host application id (<see cref="BridgeHostApplicationId"/>).
     /// </summary>
-    public const string FlutterHostLibraryApplicationIdentifier = "com.example.cytoid_flutter.unity";
+    public const string BridgeHostLibraryApplicationIdentifier = "org.cytoid.gamecore.unity";
 
-    /// <summary>Flutter plugin package that owns the Android JNI callback.</summary>
-    public const string FlutterHostApplicationId = "org.cytoid.gamecore";
+    /// <summary>Android package that owns the JNI host callback (<c>org.cytoid.gamecore.UnityHostCallback</c>).</summary>
+    public const string BridgeHostApplicationId = "org.cytoid.gamecore";
 
-    public const string FlutterHostDefineSymbol = "CYTOID_FLUTTER_HOST";
+    public const string BridgeHostDefineSymbol = "CYTOID_BRIDGE_HOST";
 
     /// <summary>
     /// Unity export output relative to the Unity project root (parent of Assets/).
-    /// Override via EditorPrefs key <see cref="FlutterUnityLibraryPathPrefKey"/> if needed.
+    /// Override via EditorPrefs key <see cref="BridgeUnityLibraryPathPrefKey"/> if needed.
     /// </summary>
-    public const string DefaultFlutterUnityLibraryRelativePath = "flutter_plugin/.cytoid_game_core/exports/android/unityLibrary";
+    public const string DefaultBridgeUnityLibraryRelativePath = ".cytoid_game_core/exports/android/unityLibrary";
 
-    public const string DefaultFlutterUnityIOSRelativePath = "flutter_plugin/.cytoid_game_core/exports/ios/UnityLibrary";
+    public const string DefaultBridgeUnityIOSRelativePath = ".cytoid_game_core/exports/ios/UnityLibrary";
 
-    public const string FlutterAndroidArtifactsRelativePath =
-        "flutter_plugin/.cytoid_game_core/artifacts/unity/android";
+    public const string AndroidArtifactsRelativePath = ".cytoid_game_core/artifacts/unity/android";
 
-    public const string FlutterIOSArtifactsRelativePath =
-        "flutter_plugin/.cytoid_game_core/artifacts/unity/ios";
+    public const string IOSArtifactsRelativePath = ".cytoid_game_core/artifacts/unity/ios";
 
-    /// <summary>Scenes included in every Flutter plugin export (CoreHostBootstrap + Game).</summary>
-    public static readonly string[] PluginBuildScenes =
+    /// <summary>Scenes included in every core artifact export (CoreHostBootstrap + Game).</summary>
+    public static readonly string[] CoreBuildScenes =
     {
         "Assets/Scenes/CoreHostBootstrap.unity",
         "Assets/Scenes/Game.unity"
     };
 
-    private const string FlutterPluginToolRelativeDir = "flutter_plugin/tool";
+    private const string ToolRelativeDir = "tool";
     private const string BuildUnityAarScript = "build_unity_aar.sh";
     private const string BuildUnityIosFrameworkScript = "build_unity_ios_framework.sh";
 
-    private const string FlutterUnityLibraryPathPrefKey = "Cytoid.FlutterUnityLibraryRelativePath";
-    private const string FlutterUnityIOSPathPrefKey = "Cytoid.FlutterUnityIOSRelativePath";
+    private const string BridgeUnityLibraryPathPrefKey = "Cytoid.BridgeUnityLibraryRelativePath";
+    private const string BridgeUnityIOSPathPrefKey = "Cytoid.BridgeUnityIOSRelativePath";
 
     private const int MenuPriorityBuildAndroid = 10;
     private const int MenuPriorityBuildIOS = 11;
@@ -74,23 +74,23 @@ public static class CytoidCoreBuild
     private const string PendingBuildStartTicksKey = "CytoidCoreBuild.Pending.StartTicks";
 
     /// <summary>
-    /// Batchmode: Unity -batchmode -projectPath ... -executeMethod CytoidCoreBuild.ExportAndroidLibraryForFlutter
+    /// Batchmode: Unity -batchmode -projectPath ... -executeMethod CytoidCoreBuild.ExportAndroidLibrary
     /// (do NOT pass -quit; this method calls EditorApplication.Exit(0) after async work completes.
     /// With -quit, Unity exits before EditorApplication.update fires and no build is produced.)
     /// </summary>
-    public static void ExportAndroidLibraryForFlutter()
+    public static void ExportAndroidLibrary()
     {
-        ExportAndroidLibraryForFlutter(ResolveFlutterUnityLibraryOutputPath());
+        ExportAndroidLibrary(ResolveUnityLibraryOutputPath());
     }
 
     /// <summary>
-    /// Batchmode: Unity -batchmode -projectPath ... -executeMethod CytoidCoreBuild.ExportIOSLibraryForFlutter
+    /// Batchmode: Unity -batchmode -projectPath ... -executeMethod CytoidCoreBuild.ExportIOSLibrary
     /// (do NOT pass -quit; this method calls EditorApplication.Exit(0) after async work completes.
     /// With -quit, Unity exits before EditorApplication.update fires and no build is produced.)
     /// </summary>
-    public static void ExportIOSLibraryForFlutter()
+    public static void ExportIOSLibrary()
     {
-        ExportIOSLibraryForFlutter(ResolveFlutterUnityIOSOutputPath(), true);
+        ExportIOSLibrary(ResolveUnityIOSOutputPath(), true);
     }
 
     /// <summary>
@@ -98,24 +98,24 @@ public static class CytoidCoreBuild
     /// Used by CI when the Unity export runs in GameCI/Linux and framework packaging
     /// happens later on a macOS runner. Same -quit contract as above.
     /// </summary>
-    public static void ExportIOSLibraryForFlutterWithoutPackaging()
+    public static void ExportIOSLibraryWithoutPackaging()
     {
-        ExportIOSLibraryForFlutter(ResolveFlutterUnityIOSOutputPath(), false);
+        ExportIOSLibrary(ResolveUnityIOSOutputPath(), false);
     }
 
-    [MenuItem("Cytoid/Build Android Plugin Artifacts", false, MenuPriorityBuildAndroid)]
-    public static void BuildAndroidPluginArtifactsMenu()
+    [MenuItem("Cytoid/Build Android Core Artifacts", false, MenuPriorityBuildAndroid)]
+    public static void BuildAndroidCoreArtifactsMenu()
     {
-        ExportAndroidLibraryForFlutter();
+        ExportAndroidLibrary();
     }
 
-    [MenuItem("Cytoid/Build iOS Plugin Artifacts", false, MenuPriorityBuildIOS)]
-    public static void BuildIOSPluginArtifactsMenu()
+    [MenuItem("Cytoid/Build iOS Core Artifacts", false, MenuPriorityBuildIOS)]
+    public static void BuildIOSCoreArtifactsMenu()
     {
-        ExportIOSLibraryForFlutter();
+        ExportIOSLibrary();
     }
 
-    private static void ExportAndroidLibraryForFlutter(string outputDirectory)
+    private static void ExportAndroidLibrary(string outputDirectory)
     {
         if (EditorPrefs.GetBool(PendingBuildActiveKey, false))
         {
@@ -140,7 +140,7 @@ public static class CytoidCoreBuild
         }
     }
 
-    private static void ExportIOSLibraryForFlutter(string outputDirectory, bool packageFramework)
+    private static void ExportIOSLibrary(string outputDirectory, bool packageFramework)
     {
         if (EditorPrefs.GetBool(PendingBuildActiveKey, false))
         {
@@ -195,7 +195,7 @@ public static class CytoidCoreBuild
             PlayerSettings.iOS.sdkVersion = ResolveUnityIosSdkVersion(iosSdk);
             PlayerSettings.SetScriptingDefineSymbols(
                 NamedBuildTarget.iOS,
-                MergeDefineSymbols(previousDefineSymbols, new[] {FlutterHostDefineSymbol}));
+                MergeDefineSymbols(previousDefineSymbols, new[] {BridgeHostDefineSymbol}));
 
             AssetDatabase.SaveAssets();
 
@@ -282,7 +282,7 @@ public static class CytoidCoreBuild
             EditorUserBuildSettings.buildAppBundle = false;
             PlayerSettings.SetScriptingDefineSymbols(
                 NamedBuildTarget.Android,
-                MergeDefineSymbols(previousDefineSymbols, new[] {FlutterHostDefineSymbol}));
+                MergeDefineSymbols(previousDefineSymbols, new[] {BridgeHostDefineSymbol}));
 
             AssetDatabase.SaveAssets();
 
@@ -396,7 +396,7 @@ public static class CytoidCoreBuild
             EditorApplication.update -= ContinuePendingBuild;
             Debug.LogError(
                 $"[CytoidCoreBuild] Timed out after {ScriptCompilationTimeoutSeconds}s "
-                + $"waiting for script compilation ({platform} plugin export).");
+                + $"waiting for script compilation ({platform} core export).");
             if (Application.isBatchMode) EditorApplication.Exit(1);
             return;
         }
@@ -414,52 +414,52 @@ public static class CytoidCoreBuild
         ClearPendingBuildState();
         EditorApplication.update -= ContinuePendingBuild;
 
-        Debug.Log($"[CytoidCoreBuild] Script compilation finished ({platform} plugin export).");
+        Debug.Log($"[CytoidCoreBuild] Script compilation finished ({platform} core export).");
 
         try
         {
             if (platform == "android")
             {
                 RunAndroidExport(
-                    PluginBuildScenes,
+                    CoreBuildScenes,
                     outputDir,
-                    FlutterHostLibraryApplicationIdentifier,
+                    BridgeHostLibraryApplicationIdentifier,
                     builtPath =>
                     {
                         Debug.Log(
                             $"[CytoidCoreBuild] Android export at {builtPath}\n"
-                            + $"  Define: {FlutterHostDefineSymbol}\n"
-                            + $"  Library applicationId: {FlutterHostLibraryApplicationIdentifier}\n"
-                            + $"  Flutter plugin package: {FlutterHostApplicationId}\n"
+                            + $"  Define: {BridgeHostDefineSymbol}\n"
+                            + $"  Library applicationId: {BridgeHostLibraryApplicationIdentifier}\n"
+                            + $"  Host package: {BridgeHostApplicationId}\n"
                             + "  JNI callback: org.cytoid.gamecore.UnityHostCallback.onMessage");
-                        PackageAndroidLibraryForFlutter();
+                        PackageAndroidLibrary();
                     });
             }
             else
             {
                 RunIOSExport(
-                    PluginBuildScenes,
+                    CoreBuildScenes,
                     outputDir,
-                    FlutterHostLibraryApplicationIdentifier,
+                    BridgeHostLibraryApplicationIdentifier,
                     iosSdk,
                     builtPath =>
                     {
                         Debug.Log(
                             $"[CytoidCoreBuild] iOS export at {builtPath}\n"
-                            + $"  Define: {FlutterHostDefineSymbol}\n"
+                            + $"  Define: {BridgeHostDefineSymbol}\n"
                             + $"  iOS SDK: {iosSdk} ({ResolveUnityIosSdkVersion(iosSdk)})\n"
-                            + $"  Library bundle id: {FlutterHostLibraryApplicationIdentifier}\n"
-                            + $"  Flutter plugin package: {FlutterHostApplicationId}\n"
-                            + "  Native callback: CytoidHostNative_SetMessageHandler from Flutter host");
+                            + $"  Library bundle id: {BridgeHostLibraryApplicationIdentifier}\n"
+                            + $"  Host package: {BridgeHostApplicationId}\n"
+                            + "  Native callback: CytoidHostNative_SetMessageHandler from the bridge host");
                         if (packageFramework)
                         {
-                            PackageIOSLibraryForFlutter();
+                            PackageIOSLibrary();
                         }
                         else
                         {
                             Debug.Log(
                                 "[CytoidCoreBuild] Skipped iOS UnityFramework packaging. "
-                                + "Run flutter_plugin/tool/build_unity_ios_framework.sh on macOS.");
+                                + "Run tool/build_unity_ios_framework.sh on macOS.");
                         }
                     });
             }
@@ -526,32 +526,32 @@ public static class CytoidCoreBuild
             + $"output={report.summary.outputPath}");
     }
 
-    private static void PackageAndroidLibraryForFlutter()
+    private static void PackageAndroidLibrary()
     {
-        RunFlutterPluginToolScript(BuildUnityAarScript, "Android AAR packaging");
-        var artifactsPath = ResolvePathUnderProjectRoot(FlutterAndroidArtifactsRelativePath);
+        RunToolScript(BuildUnityAarScript, "Android AAR packaging");
+        var artifactsPath = ResolvePathUnderProjectRoot(AndroidArtifactsRelativePath);
         Debug.Log(
-            $"[CytoidCoreBuild] Android plugin artifacts ready at {artifactsPath}\n"
+            $"[CytoidCoreBuild] Android core artifacts ready at {artifactsPath}\n"
             + "  cytoid-unity-core.aar and dependency AARs");
     }
 
-    private static void PackageIOSLibraryForFlutter()
+    private static void PackageIOSLibrary()
     {
-        RunFlutterPluginToolScript(BuildUnityIosFrameworkScript, "iOS UnityFramework packaging");
-        var artifactsPath = ResolvePathUnderProjectRoot(FlutterIOSArtifactsRelativePath);
+        RunToolScript(BuildUnityIosFrameworkScript, "iOS UnityFramework packaging");
+        var artifactsPath = ResolvePathUnderProjectRoot(IOSArtifactsRelativePath);
         Debug.Log(
-            $"[CytoidCoreBuild] iOS plugin artifacts ready at {artifactsPath}\n"
+            $"[CytoidCoreBuild] iOS core artifacts ready at {artifactsPath}\n"
             + "  UnityFramework.framework and UnityFramework.xcframework");
     }
 
-    private static void RunFlutterPluginToolScript(string scriptFileName, string logLabel)
+    private static void RunToolScript(string scriptFileName, string logLabel)
     {
         var projectRoot = Path.GetDirectoryName(Application.dataPath) ?? ".";
         var scriptPath = Path.GetFullPath(
-            Path.Combine(projectRoot, FlutterPluginToolRelativeDir, scriptFileName));
+            Path.Combine(projectRoot, ToolRelativeDir, scriptFileName));
         if (!File.Exists(scriptPath))
         {
-            throw new FileNotFoundException($"Flutter plugin tool script not found: {scriptPath}");
+            throw new FileNotFoundException($"Tool script not found: {scriptPath}");
         }
 
         Debug.Log($"[CytoidCoreBuild] Running {logLabel}: {scriptPath}");
@@ -633,21 +633,21 @@ public static class CytoidCoreBuild
         return Path.GetFullPath(Path.Combine(unityProjectRoot, relativePath));
     }
 
-    private static string ResolveFlutterUnityLibraryOutputPath()
+    private static string ResolveUnityLibraryOutputPath()
     {
         var unityProjectRoot = Path.GetDirectoryName(Application.dataPath) ?? ".";
         var relativePath = EditorPrefs.GetString(
-            FlutterUnityLibraryPathPrefKey,
-            DefaultFlutterUnityLibraryRelativePath);
+            BridgeUnityLibraryPathPrefKey,
+            DefaultBridgeUnityLibraryRelativePath);
         return Path.GetFullPath(Path.Combine(unityProjectRoot, relativePath));
     }
 
-    private static string ResolveFlutterUnityIOSOutputPath()
+    private static string ResolveUnityIOSOutputPath()
     {
         var unityProjectRoot = Path.GetDirectoryName(Application.dataPath) ?? ".";
         var relativePath = EditorPrefs.GetString(
-            FlutterUnityIOSPathPrefKey,
-            DefaultFlutterUnityIOSRelativePath);
+            BridgeUnityIOSPathPrefKey,
+            DefaultBridgeUnityIOSRelativePath);
         return Path.GetFullPath(Path.Combine(unityProjectRoot, relativePath));
     }
 

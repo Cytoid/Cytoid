@@ -1,17 +1,17 @@
 # CytoidGameCore Host Protocol v2
 
 Status: **draft target protocol**. This document describes the next breaking
-protocol for communication between the Flutter host and the embedded gameplay
+protocol for communication between a bridge host and the embedded gameplay
 core. It is intentionally not backward compatible with protocol v1.
 
 The v2 design is based on the pre-launch review in `PROBLEMS.md`. Its main goal
 is to remove ambiguous session endings, duplicated health/status channels, and
-stringly typed launch/settings fields before the formal Flutter client depends
+stringly typed launch/settings fields before the formal host client depends
 on them.
 
 ## Design Principles
 
-- **Lockstep evolution:** Flutter, native glue, Unity, mock runtimes, and docs
+- **Lockstep evolution:** host, native glue, Unity, mock runtimes, and docs
   are changed together. There is no requirement to support older protocol
   versions at runtime.
 - **One session, one terminal outcome:** every `session.start` must end with
@@ -24,7 +24,7 @@ on them.
   not separate status polling plus ping/pong.
 - **Typed payloads over opaque strings:** `levelMeta`, settings, mods, note
   types, outcome kinds, and errors are structured data.
-- **Flutter owns user-facing profile state:** language, ranked intent, haptics,
+- **The host owns user-facing profile state:** language, ranked intent, haptics,
   telemetry recording, and settings UI must be expressible through the plugin.
 - **Telemetry is opt-in:** gameplay touch events are not included in every
   result by default.
@@ -38,25 +38,25 @@ on them.
 ## Layers
 
 ```text
-Flutter application
-  -> Dart plugin session API
-  -> MethodChannel / EventChannel native bridge
+Host application
+  -> Host session API (nshm `UnityEngine` module)
+  -> Host native bridge (Android JNI / iOS UnityFramework)
   -> Android Activity or iOS Unity window lifecycle
   -> Engine wire protocol
   -> Unity GameBridge / future engine adapter
 ```
 
-The Dart application should normally use a higher-level plugin API, for example
+The host application should normally use a higher-level bridge API, for example
 `waitForReady()` or `PlaySession`, instead of constructing envelopes directly.
 The wire protocol remains documented because native glue, mock runtimes, tests,
 and Unity must share the same contract.
 
 ## Native Runtime Contract
 
-Runtime lifecycle is controlled by native/plugin APIs, not by gameplay protocol
+Runtime lifecycle is controlled by native bridge APIs, not by gameplay protocol
 messages.
 
-Recommended public Dart-level operations:
+Recommended public host-level operations:
 
 - `queryRuntime()`
 - `startRuntime()`
@@ -143,19 +143,19 @@ payload value outside the documented enum sets. Rejections caused by
 
 | Type | Direction | Description |
 |------|-----------|-------------|
-| `engine.ready` | Engine -> Flutter | Engine initialized and can accept a session. |
-| `engine.error` | Engine -> Flutter | Non-session runtime error. Active-session runtime death uses `session.failed`; other session errors use `session.result`. |
-| `health.check` | Flutter -> Engine | Single liveness/state check during startup or active play. |
-| `health.ok` | Engine -> Flutter | Response to `health.check`. |
-| `settings.apply` | Flutter -> Engine | Apply runtime/profile settings outside a launch payload. |
-| `settings.applied` | Engine -> Flutter | Structured settings acknowledgement. |
-| `session.start` | Flutter -> Engine | Start one gameplay session. |
-| `session.started` | Engine -> Flutter | Acknowledgement that `session.start` was accepted and gameplay is beginning. Not emitted on rejection. |
-| `session.cancel` | Flutter -> Engine | Request cancellation of the active session. |
-| `session.telemetry` | Engine -> Flutter | Optional telemetry stream when requested by launch options. |
-| `session.result` | Engine -> Flutter | Terminal gameplay outcome message (engine-active outcomes). Runtime death uses `session.failed`. |
-| `session.failed` | Engine -> Flutter | Terminal runtime-failure message for an active session (native-bridge or host-side watchdog synthesis). |
-| `logs.batch` | Engine -> Flutter | Buffered engine logs. |
+| `engine.ready` | Engine -> Host | Engine initialized and can accept a session. |
+| `engine.error` | Engine -> Host | Non-session runtime error. Active-session runtime death uses `session.failed`; other session errors use `session.result`. |
+| `health.check` | Host -> Engine | Single liveness/state check during startup or active play. |
+| `health.ok` | Engine -> Host | Response to `health.check`. |
+| `settings.apply` | Host -> Engine | Apply runtime/profile settings outside a launch payload. |
+| `settings.applied` | Engine -> Host | Structured settings acknowledgement. |
+| `session.start` | Host -> Engine | Start one gameplay session. |
+| `session.started` | Engine -> Host | Acknowledgement that `session.start` was accepted and gameplay is beginning. Not emitted on rejection. |
+| `session.cancel` | Host -> Engine | Request cancellation of the active session. |
+| `session.telemetry` | Engine -> Host | Optional telemetry stream when requested by launch options. |
+| `session.result` | Engine -> Host | Terminal gameplay outcome message (engine-active outcomes). Runtime death uses `session.failed`. |
+| `session.failed` | Engine -> Host | Terminal runtime-failure message for an active session (native-bridge or host-side watchdog synthesis). |
+| `logs.batch` | Engine -> Host | Buffered engine logs. |
 
 Removed v1 message types:
 
@@ -176,10 +176,10 @@ Removed v1 message types:
 ### Runtime Startup
 
 ```text
-Flutter/native startRuntime()
+Host/native startRuntime()
   -> native starts or resumes engine
   <- engine.ready
-Flutter waitForReady() resolves
+Host waitForReady() resolves
 ```
 
 `engine.ready` is sent once per engine generation after the engine has completed
@@ -189,19 +189,19 @@ incremented `generation`.
 ### Normal Session
 
 ```text
-Flutter -> session.start (id = S1)
+Host -> session.start (id = S1)
 Engine  -> session.started (id = S1)              | session.result (id = S1, outcome.kind = "rejected")
 Engine  -> optional session.telemetry * N (id = S1, only if recording enabled and no auto-class mod)
 Engine  -> session.result (id = S1)
-Flutter/native retains the resident runtime; surface visibility is a host UX decision
+Host/native retains the resident runtime; surface visibility is a host UX decision
 ```
 
 ### Cancellation
 
 ```text
-Flutter -> session.cancel (id = S1)
+Host -> session.cancel (id = S1)
 Engine  -> session.result (id = S1, outcome.kind = "cancelled")
-Flutter/native retains the resident runtime; surface visibility is a host UX decision
+Host/native retains the resident runtime; surface visibility is a host UX decision
 ```
 
 Cancellation is a gameplay outcome, not a route acknowledgement. There is no
@@ -210,7 +210,7 @@ Cancellation is a gameplay outcome, not a route acknowledgement. There is no
 ### Rejected Start
 
 ```text
-Flutter -> session.start (id = S2)
+Host -> session.start (id = S2)
 Engine  -> session.result (id = S2, outcome.kind = "rejected", error = ...)
 ```
 
@@ -220,11 +220,11 @@ unsupported modes, and invalid settings with a structured result.
 ### Health Check
 
 ```text
-Flutter -> health.check (id = H1)
+Host -> health.check (id = H1)
 Engine  -> health.ok (id = H1)
 ```
 
-The Flutter client should use this single check for long-running liveness. A
+The host client should use this single check for long-running liveness. A
 healthy active session is represented by `state = "busy"` and the matching
 `activeSessionId`.
 
@@ -232,7 +232,7 @@ The host SHOULD arm a self-scheduling health.check watchdog after `session.start
 
 ## `engine.ready`
 
-Engine -> Flutter.
+Engine -> Host.
 
 ```json
 {
@@ -262,7 +262,7 @@ Fields:
 
 ## `engine.error`
 
-Engine -> Flutter.
+Engine -> Host.
 
 Used for non-session runtime errors after the engine is initialized. The
 engine MUST route errors into the matching response type when one exists:
@@ -294,7 +294,7 @@ engine MUST route errors into the matching response type when one exists:
 
 ## `health.check`
 
-Flutter -> Engine.
+Host -> Engine.
 
 ```json
 {
@@ -311,11 +311,11 @@ Fields:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `activeSessionId` | string? | no | Session id Flutter expects to still be active. |
+| `activeSessionId` | string? | no | Session id the host expects to still be active. |
 
 ## `health.ok`
 
-Engine -> Flutter.
+Engine -> Host.
 
 ```json
 {
@@ -348,7 +348,7 @@ Fields:
 
 ## `settings.apply`
 
-Flutter -> Engine.
+Host -> Engine.
 
 This message updates runtime/profile settings without starting a new session.
 Launch-specific settings should be included in `session.start`.
@@ -387,7 +387,7 @@ Rules:
 
 ## `settings.applied`
 
-Engine -> Flutter.
+Engine -> Host.
 
 ```json
 {
@@ -420,7 +420,7 @@ Fields:
 
 ## `session.start`
 
-Flutter -> Engine.
+Host -> Engine.
 
 Starts exactly one gameplay session. The envelope `id` is the session id.
 
@@ -576,7 +576,7 @@ Mode semantics:
 - `globalCalibration`: global note offset calibration. Must be paired with a
   dedicated calibration level supplied via `level`.
 - `tier`: multi-stage competitive mode. Functionally identical to `ranked`
-  per stage (same judgment, same ranked eligibility). Flutter orchestrates
+  per stage (same judgment, same ranked eligibility). The host orchestrates
   HP, combo, and progress across multiple `tier` sessions; the engine treats
   each session as an isolated single stage.
 
@@ -661,7 +661,7 @@ Path rules:
 - Absolute paths are invalid.
 - `..` traversal is invalid.
 - Empty required paths are invalid.
-- Flutter should validate before sending.
+- The host should validate before sending.
 - The engine should validate again before loading.
 
 ### SessionOptions
@@ -916,7 +916,7 @@ Allowed values:
 
 ## `session.started`
 
-Engine -> Flutter.
+Engine -> Host.
 
 Emitted exactly once after a `session.start` has been accepted, before any
 `session.telemetry` or `session.result` for that session id. Signals that
@@ -947,7 +947,7 @@ Fields:
 
 ## `session.cancel`
 
-Flutter -> Engine.
+Host -> Engine.
 
 ```json
 {
@@ -982,7 +982,7 @@ The engine responds with `session.result` using the same `id`,
 
 ## `session.telemetry`
 
-Engine -> Flutter.
+Engine -> Host.
 
 Only sent when `options.recordPlayEvents = true` or another future telemetry
 option is enabled.
@@ -1062,7 +1062,7 @@ Sampling rules:
 
 ## `session.result`
 
-Engine -> Flutter.
+Engine -> Host.
 
 This is the only terminal gameplay message for a session.
 
@@ -1211,7 +1211,7 @@ The engine rejected a `session.start` before gameplay began.
 Emitted only when a tier stage is interrupted mid-game by an **engine-side**
 retry request — for example the user clicked a "retry this stage" affordance
 inside the engine's UI while the stage was still in progress. Host-initiated
-retry (user clicked retry on Flutter's result screen after `session.result`)
+retry (user clicked retry on the host's result screen after `session.result`)
 does NOT use this outcome; the host simply sends a new `session.start` for the
 same stage.
 
@@ -1261,7 +1261,7 @@ The host-side health.check watchdog can also terminate a session with `error.cod
 | Native bridge cannot deliver messages (Unity process gone) | Native bridge synthesizes `session.failed` with `error.code = "runtime_unreachable"`. |
 | Engine generation increments while `activeSessionId` is non-null | Native bridge synthesizes `session.failed` for the active session with `error.code = "runtime_recreated"`, BEFORE emitting the next `engine.ready`. |
 | Surface loss during active play | Native bridge synthesizes `session.failed` with `error.code = "runtime_surface_lost"`. |
-| Host-side health.check watchdog timeout | Host (Dart) terminates the session via exception (`CytoidGameCoreSessionFailedException`) with `error.code = "runtime_unreachable"`. Unlike the native bridge, the host does NOT inject a `session.failed` envelope onto the event stream — the failure is delivered via the `PlaySession.run` future. |
+| Host-side health.check watchdog timeout | Host terminates the session via its session API with `error.code = "runtime_unreachable"`. Unlike the native bridge, the host does NOT inject a `session.failed` envelope onto the event stream — the failure is delivered through the host's session result callback, not the envelope stream. |
 
 After any runtime-failed termination:
 
@@ -1276,7 +1276,7 @@ carries the terminal outcome so the host's session promise is preserved.
 
 ### `session.failed`
 
-Engine -> Flutter. Synthesized by the NATIVE BRIDGE (never the engine) when a
+Engine -> Host. Synthesized by the NATIVE BRIDGE (never the engine) when a
 session is killed by a runtime-side event the engine itself cannot report. The
 engine's own terminal outcomes use `session.result`; `session.failed` carries
 ONLY the failure — the runtime is dead and cannot produce score, flags, or
@@ -1407,7 +1407,7 @@ Cancellation is NOT an error: a successful `session.cancel` flow returns
 
 ## `logs.batch`
 
-Engine -> Flutter.
+Engine -> Host.
 
 ```json
 {
@@ -1473,20 +1473,20 @@ Mock runtimes must implement the same protocol semantics as Unity:
 Mock results do not need real scoring, VFS, or rendering, but the shape and
 ordering of messages should match Unity.
 
-## Dart API Expectations
+## Host API Expectations
 
-The public plugin API should hide most envelope mechanics from application code.
+The public bridge API should hide most envelope mechanics from application code.
 
-Suggested API shape:
+Suggested API shape (names follow the NSH `UnityEngine` module; session-level calls are the suggested higher-level layer):
 
-```dart
-final runtime = await client.queryRuntime();
-await client.startRuntime();
-await client.waitForReady();
+```ts
+const runtime = engine.queryRuntimeStatus();
+engine.ensureRuntimeStarted();
+await engine.waitForReady(20_000);
 
-final session = client.createSession(launch);
+const session = host.createSession(launch);
 await session.showSurface();
-final result = await session.run();
+const result = await session.run();
 await session.hideSurface();
 ```
 
@@ -1568,12 +1568,12 @@ This is a breaking migration. No compatibility shim is required.
 
 ## Implementation Checklist
 
-1. Add v2 Dart models and tests.
+1. Add v2 host models and tests (Rust nshm + TSX).
 2. Add v2 C# models and strict validation.
 3. Update Android and iOS mock runtimes to v2 first.
 4. Update Unity bridge router and result emission.
 5. Replace example session flow with `waitForReady()` or `PlaySession`.
-6. Add golden JSON fixtures shared by Dart and C# tests.
+6. Add golden JSON fixtures shared by host and C# tests.
 7. Add Android real-device or emulator host smoke with Unity artifacts.
 8. Update old v1 docs or clearly mark them as legacy.
 9. Update `PROBLEMS.md` when the P0 protocol issues are resolved.

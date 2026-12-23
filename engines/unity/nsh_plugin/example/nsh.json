@@ -1,0 +1,19 @@
+{
+  "name": "Cytoid Unity Engine",
+  "id": "dev.cytoid.nsh.unity-engine",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.10",
+  "dependencies": {
+    "cytoid-unity-engine": {
+      "path": "../cytoid-unity-engine"
+    },
+    "nsh-material": {
+      "github": "Teages/nsh-material",
+      "version": "^0.1.0"
+    }
+  },
+  "android": {
+    "extractNativeLibs": true
+  }
+}

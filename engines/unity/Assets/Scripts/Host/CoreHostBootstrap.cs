@@ -1,7 +1,7 @@
 using UnityEngine;
 
 /// <summary>
-/// Minimal Flutter-host entry scene. It initializes Context without loading Navigation;
+/// Minimal bridge-host entry scene. It initializes Context without loading Navigation;
 /// GameLaunchBridge loads the Game scene after a session.start envelope arrives.
 /// </summary>
 public class CoreHostBootstrap : MonoBehaviour

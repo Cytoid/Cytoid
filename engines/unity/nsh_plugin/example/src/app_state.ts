@@ -20,12 +20,13 @@ import {
 import {
   buildLaunchPayload,
   defaultVfsMaterializer,
+  PLAYABLE_LEVELS,
   type ExampleDifficulty,
   type ExampleLevel,
   type LaunchPayloadOptions,
   type LevelVfsMaterializer,
 } from "./models/example_level";
-import { NO_MODS, type ExampleMods } from "./models/example_mods";
+import { NO_MODS, type ExampleMods, type GameMod } from "./models/example_mods";
 import { copySettings, initialSettings, type ExampleSettings, type SettingsPatch } from "./models/example_settings";
 import { UnityLogStore } from "./unity_log_store";
 
@@ -62,6 +63,43 @@ export interface GameRun {
   session: PlaySession | null;
   settled: boolean;
   resolve: (result: SessionResultPayload | null) => void;
+  /** Resolves once the run's session settled (a result or a failure), or the run ended without one. */
+  readonly terminal: Promise<void>;
+  /** What `runGameSession` calls then. */
+  readonly settleTerminal: () => void;
+}
+
+/**
+ * The Tier screen's form. It lives in the app state, not the screen: a play
+ * unmounts `Home` (the game and result routes replace it), and the user's
+ * inputs must still be there when they come back to tweak the next stage.
+ */
+export interface TierFormState {
+  readonly levelIndex: number;
+  readonly difficultyIndex: number;
+  readonly tierId: string;
+  readonly stageIndex: string;
+  readonly stageCount: string;
+  readonly maxHealth: string;
+  readonly initialHealth: string;
+  readonly initialCombo: string;
+  readonly introLabel: string;
+  readonly tierMods: readonly GameMod[];
+}
+
+export function initialTierForm(): TierFormState {
+  return {
+    levelIndex: 0,
+    difficultyIndex: PLAYABLE_LEVELS[0].difficulties.length - 1,
+    tierId: "example-tier",
+    stageIndex: "0",
+    stageCount: "3",
+    maxHealth: "1000",
+    initialHealth: "700",
+    initialCombo: "0",
+    introLabel: "",
+    tierMods: [],
+  };
 }
 
 export interface SnackbarEntry {
@@ -88,6 +126,16 @@ export const OUTCOME_REJECTED = "rejected";
 /** Flutter's `PlaySession.run(readyTimeout: 20 s)` and the watchdog defaults. */
 const READY_TIMEOUT_MS = 20_000;
 const WATCHDOG = { pollIntervalMs: 10_000, firstTimeoutMs: 30_000, steadyTimeoutMs: 10_000 };
+
+/** How long `cancelGame` waits for the engine's `cancelled` result before hiding its surface. */
+const DEFAULT_CANCEL_DRAIN_MS = 500;
+
+export interface AppStateOptions {
+  readonly engine?: typeof UnityEngine;
+  readonly vfsMaterializer?: LevelVfsMaterializer;
+  /** `cancelGame`'s bounded wait for the `cancelled` result (500 ms; tests make it short or long on purpose). */
+  readonly cancelDrainMs?: number;
+}
 
 export function isCalibrationResult(result: SessionResultPayload): boolean {
   return result.outcome?.kind === OUTCOME_CALIBRATION;
@@ -137,18 +185,19 @@ export class AppState {
   private readonly statusSignal = signal<RuntimeStatus | null>(readStatus(UnityEngine));
   private readonly handoffSignal = signal<GameHandoffState>({ phase: "Preparing", active: false });
   private readonly destinationSignal = signal<string>("play");
+  private readonly tierFormSignal = signal<TierFormState>(initialTierForm());
 
   /** The run that owns the game route and the engine surface, if any. */
   private currentRun: GameRun | null = null;
   private vfsMaterializer: LevelVfsMaterializer = defaultVfsMaterializer;
   private lastExitBackPressedAt: number | null = null;
+  private readonly cancelDrainMs: number;
 
-  /** `engine` and `vfsMaterializer` are injectable so the handoff is unit-testable with fakes. */
-  constructor(
-    options: { engine?: typeof UnityEngine; vfsMaterializer?: LevelVfsMaterializer } = {},
-  ) {
+  /** `engine`, `vfsMaterializer` and `cancelDrainMs` are injectable so the handoff is unit-testable with fakes. */
+  constructor(options: AppStateOptions = {}) {
     this.engine = options.engine ?? UnityEngine;
     if (options.vfsMaterializer) this.vfsMaterializer = options.vfsMaterializer;
+    this.cancelDrainMs = options.cancelDrainMs ?? DEFAULT_CANCEL_DRAIN_MS;
     this.statusSignal.set(readStatus(this.engine));
   }
 
@@ -193,6 +242,15 @@ export class AppState {
     this.destinationSignal.set(id);
   }
 
+  /** The Tier screen's form values (kept across plays; see [`TierFormState`]). */
+  tierForm(): TierFormState {
+    return this.tierFormSignal();
+  }
+
+  updateTierForm(patch: Partial<TierFormState>): void {
+    this.tierFormSignal.set({ ...this.tierFormSignal(), ...patch });
+  }
+
   /** Swaps the VFS materializer (tests; the default copies the bundled directory). */
   setVfsMaterializer(materializer: LevelVfsMaterializer): void {
     this.vfsMaterializer = materializer;
@@ -225,6 +283,10 @@ export class AppState {
 
   /** Pushes the game route; resolves as the Flutter `Navigator.pushNamed` would. */
   pushGame(args: GameRouteArgs): Promise<SessionResultPayload | null> {
+    let settleTerminal = () => {};
+    const terminal = new Promise<void>((resolve) => {
+      settleTerminal = resolve;
+    });
     const run: GameRun = {
       token: ++runTokenSeq,
       args,
@@ -233,6 +295,8 @@ export class AppState {
       session: null,
       settled: false,
       resolve: () => {},
+      terminal,
+      settleTerminal,
     };
     const promise = new Promise<SessionResultPayload | null>((resolve) => {
       run.resolve = resolve;
@@ -304,14 +368,30 @@ export class AppState {
   async startRuntime(): Promise<void> {
     this.engine.ensureRuntimeStarted();
     this.refreshStatus();
-    // nsh 0.10.1's mock resumes a suspended engine on showGameSurface(); never
-    // surface the engine otherwise (on Android that brings the Unity Activity up).
-    if (readStatus(this.engine)?.state === "suspended") {
-      await this.engine.showGameSurface();
+    if (this.engineMode() === "mock") {
+      // nsh 0.10.1's mock resumes a suspended engine on showGameSurface(); never
+      // surface the engine otherwise (on Android that brings the Unity Activity up).
+      if (readStatus(this.engine)?.state === "suspended") {
+        await this.engine.showGameSurface();
+        this.refreshStatus();
+      }
+      await this.engine.waitForReady(5_000);
       this.refreshStatus();
+      return;
     }
-    await this.engine.waitForReady(5_000);
-    this.refreshStatus();
+    // Real Unity: the surface comes up with a play (`runGameSession` calls
+    // `showGameSurface()`), never from the Logs tab — an engine surfaced here
+    // would sit empty in the foreground. And a runtime that is still starting
+    // or suspended answers no `waitForReady`, so the 5 s wait would only hang
+    // the button: report, and let the next play surface it.
+    const state = readStatus(this.engine)?.state;
+    if (state === "ready" || state === "failed") {
+      // Answers at once: the engine is up, or its error is what to show.
+      await this.engine.waitForReady(5_000);
+      this.refreshStatus();
+      return;
+    }
+    this.showSnackbar("Runtime is " + (state ?? "unavailable") + " — launch a level to surface Unity.");
   }
 
   sendHealthCheck(): void {
@@ -434,6 +514,9 @@ export class AppState {
       this.hideSurfaceFor(run);
       run.session = null;
       this.refreshStatus();
+      // The session is over (or there never was one): a `cancelGame` waiting
+      // on it for the engine's `cancelled` result stops waiting now.
+      run.settleTerminal();
     }
     // A cancelled or superseded run never navigates, never writes calibration
     // settings, and never disturbs the newer run's route, surface or promise.
@@ -458,9 +541,12 @@ export class AppState {
 
   /**
    * `GameSessionScreen._cancelAndPop`: marks the current run cancelled, sends
-   * `session.cancel` (`userBack`) if its session exists, hides its surface, and
-   * pops its route. The run's own `runGameSession` then winds down without
+   * `session.cancel` (`userBack`) if its session exists, waits — bounded by
+   * `cancelDrainMs` — for the engine's `cancelled` result so Unity has torn
+   * the chart down before its surface goes away, hides the surface, and pops
+   * the route. The run's own `runGameSession` then winds down without
    * touching anything: a late terminal result of that session is ignored.
+   * Idempotent: a second press while one cancel is draining does nothing.
    */
   async cancelGame(): Promise<void> {
     const route = this.routeSignal();
@@ -472,7 +558,9 @@ export class AppState {
       this.routeSignal.set({ kind: "home" });
       return;
     }
+    if (run.cancelled) return;
     run.cancelled = true;
+    this.setPhase(run, "Closing");
     const session = run.session;
     if (session) {
       try {
@@ -481,11 +569,17 @@ export class AppState {
         // The bridge refused: the route still closes.
         console.warn("[GameSession] session.cancel failed: " + errorText(error));
       }
+      await Promise.race([run.terminal, sleep(this.cancelDrainMs)]);
     }
     this.hideSurfaceFor(run);
     this.refreshStatus();
     // Pops only the route this cancellation was for (a no-op once it moved on).
     this.popGame(run, null);
+    // A newer run took the route during the drain: this run's push still answers.
+    if (!run.settled) {
+      this.releaseRun(run);
+      this.resolveRun(run, null);
+    }
   }
 }
 
@@ -495,6 +589,10 @@ function readStatus(engine: typeof UnityEngine): RuntimeStatus | null {
   } catch {
     return null;
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** The app's single state: every screen reads and writes this one. */

@@ -33,7 +33,8 @@ use nsh_core::prelude::*;
 /// The host protocol of the embedded gameplay core: the runtime's lifecycle
 /// (`getEngineMode`, `queryRuntimeStatus`, `ensureRuntimeStarted`,
 /// `waitForReady`, `showGameSurface`, `hideGameSurface`), `send` for
-/// host → engine envelopes and `on("message")` for the engine's.
+/// host → engine envelopes, `on("message")` for the engine's and
+/// `clearActiveSession` for a session the host's watchdog gave up on.
 #[module]
 pub struct UnityEngine;
 
@@ -90,6 +91,14 @@ impl UnityEngine {
     /// resident (`state` becomes `suspended`).
     pub fn hide_game_surface(sys: System, cx: CallCx<'_>) {
         bridge::hide_surface(&runtime(&sys), cx);
+    }
+
+    /// The host gives up on the active session (its `health.check` watchdog
+    /// timed out): the bridge forgets it, so the runtime is `ready` again
+    /// instead of staying `busy` with a session that will never answer. A
+    /// no-op for any other session id.
+    pub fn clear_active_session(session_id: String, sys: System) {
+        runtime(&sys).shared.clear_active_session(&session_id);
     }
 
     /// Copies a bundled asset directory into a writable local cache directory
@@ -159,6 +168,7 @@ mod tests {
             "waitForReady(timeoutMs?: number | null): Promise<void>;",
             "showGameSurface(): Promise<void>;",
             "hideGameSurface(): void;",
+            "clearActiveSession(sessionId: string): void;",
             "materializeAssetDir(assetPrefix: string, destSubdir: string): string;",
             "send(envelopeJson: string): void;",
             "on(event: string, listener: (message: string) => void): () => void;",

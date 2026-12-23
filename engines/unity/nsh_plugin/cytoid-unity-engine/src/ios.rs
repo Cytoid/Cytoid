@@ -12,7 +12,8 @@
 //!   `getInstance`, calls `setDataBundleId:`, `setExecuteHeader:` with `_mh_execute_header`,
 //!   registers a `UnityFrameworkListener`, and calls
 //!   `runEmbeddedWithArgc:argv:appLaunchOpts:`. While queued, outbound messages are buffered and
-//!   flushed on embed.
+//!   flushed on embed. As on Android, `ensureRuntimeStarted()` alone never embeds Unity (that
+//!   would create Unity's window before any play): `showGameSurface()` does.
 //! - **Engine → host:** Unity's `CytoidHostNativeBridge.mm` posts the `NSNotificationCenter`
 //!   notification [`OUTBOUND_NOTIFICATION`] with `userInfo["json"]` on the main queue for every
 //!   envelope, then calls the handler registered through
@@ -28,8 +29,10 @@
 //!   with `run_on_main_thread`; it calls UnityFramework's
 //!   `sendMessageToGOWithName:functionName:message:` with [`UNITY_BRIDGE_OBJECT`] /
 //!   [`UNITY_BRIDGE_METHOD`].
-//! - **Surface (T3/T4):** `show_surface` captures the host's key window, shows and raises Unity's
-//!   window; `hide_surface` pauses Unity, hides its window and makes the host window key again.
+//! - **Surface (T3/T4):** `show_surface` captures the host's key window *before* the runtime
+//!   starts (a cold `runEmbeddedWithArgc:` creates Unity's window and makes it key; it is never
+//!   taken for the host's), shows and raises Unity's window; `hide_surface` pauses Unity, hides its
+//!   window and makes the host window key again.
 //!   `unityDidUnload:` calls `on_surface_destroyed`, which synthesizes `session.failed`
 //!   `runtime_surface_lost` when a session is active and otherwise resets to unavailable.
 //!   Hiding the surface suspends the runtime (`on_suspend`) and showing it resumes it
@@ -123,6 +126,19 @@ impl IosBackend {
             .expect("instance lock")
             .as_ref()
             .map(|entry| entry.0.clone())
+    }
+
+    /// Unity's own window, once the framework is loaded (`nil` before, and
+    /// after it unloaded). Main thread only.
+    fn unity_window(&self) -> Option<Retained<UIWindow>> {
+        let instance = self.instance()?;
+        // SAFETY: the instance is UnityFramework's singleton; `appController` is its
+        // UnityAppController and `window` that controller's UIWindow, read on the main thread.
+        unsafe {
+            let controller: Option<Retained<AnyObject>> = msg_send![&*instance, appController];
+            let controller = controller?;
+            msg_send![&*controller, window]
+        }
     }
 }
 
@@ -462,29 +478,41 @@ fn expire_pending_if_timed_out(backend: &IosBackend, shared: &SharedBridge) -> b
     true
 }
 
-/// Captures the host's key window (the first foreground scene's key window) before presenting Unity.
+/// Captures the host's key window (the first foreground scene's key window) before presenting
+/// Unity, so `hide_surface` can bring it back. Unity's own window — which exists once the
+/// framework is loaded, and is key after a cold embed — is never taken for the host's.
 #[allow(deprecated)]
 fn capture_host_window(backend: &IosBackend, mtm: MainThreadMarker) {
     let mut slot = backend.host_window.lock().expect("host window lock");
     if slot.is_some() {
         return;
     }
+    let unity_window = backend.unity_window();
+    let is_unity = |window: &UIWindow| {
+        unity_window
+            .as_ref()
+            .is_some_and(|unity| std::ptr::eq(&**unity, window))
+    };
     let app = UIApplication::sharedApplication(mtm);
     let scenes = app.connectedScenes();
     for scene in scenes.iter() {
         let Ok(scene) = scene.downcast::<UIWindowScene>() else {
             continue;
         };
-        if let Some(window) = scene.keyWindow() {
+        if let Some(window) = scene.keyWindow()
+            && !is_unity(&window)
+        {
             *slot = Some(MainThreadRetained(window));
             return;
         }
-        if let Some(window) = scene.windows().iter().next() {
+        if let Some(window) = scene.windows().iter().find(|window| !is_unity(window)) {
             *slot = Some(MainThreadRetained(window));
             return;
         }
     }
-    if let Some(window) = app.keyWindow() {
+    if let Some(window) = app.keyWindow()
+        && !is_unity(&window)
+    {
         *slot = Some(MainThreadRetained(window));
     }
 }
@@ -530,10 +558,21 @@ fn start_runtime(backend: &Arc<IosBackend>, shared: &Arc<SharedBridge>) -> Resul
 
 impl Backend for IosBackend {
     fn start(&self, shared: &Arc<SharedBridge>) -> MainThreadResult {
+        // As `AndroidBackend::start`: never embed Unity here. `runEmbeddedWithArgc:`
+        // creates Unity's window and makes it key before any play, and the
+        // host's window captured afterwards for the hide would be Unity's
+        // own. A warm-resident engine that a fresh app run re-bound to gets
+        // its cached `engine.ready` replayed.
         let shared = shared.clone();
         Box::new(move || {
             let backend = active_backend();
-            start_runtime(&backend, &shared)
+            if backend.embedded.load(Ordering::SeqCst)
+                && bridge_is_fresh(&shared)
+                && let Some(ready) = backend.cached_ready()
+            {
+                shared.on_inbound(&ready);
+            }
+            Ok(())
         })
     }
 
@@ -542,13 +581,16 @@ impl Backend for IosBackend {
         let shared = shared.clone();
         Box::new(move || {
             let backend = active_backend();
+            let mtm = MainThreadMarker::new()
+                .ok_or_else(|| "show_surface ran off the iOS main thread".to_owned())?;
+            // Before the runtime starts: a cold start creates Unity's window
+            // and makes it key, and that window must never be what
+            // `hide_surface` brings back as the host's.
+            capture_host_window(&backend, mtm);
             start_runtime(&backend, &shared)?;
             let Some(instance) = backend.instance() else {
                 return Err("UnityFramework is not loaded".to_owned());
             };
-            let mtm = MainThreadMarker::new()
-                .ok_or_else(|| "show_surface ran off the iOS main thread".to_owned())?;
-            capture_host_window(&backend, mtm);
             // SAFETY: UIKit calls on the main thread; the window belongs to Unity's app controller.
             unsafe {
                 let _: () = msg_send![&*instance, showUnityWindow];

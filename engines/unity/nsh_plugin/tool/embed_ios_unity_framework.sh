@@ -11,10 +11,17 @@
 # The current Unity iOS export is device-only: UnityFramework.xcframework has
 # no simulator slice, so the iOS Simulator always stays on the mock engine.
 #
-# Usage: embed_ios_unity_framework.sh <App.app> [--sign <identity>] [--framework <path/to/UnityFramework.framework>]
+# The framework is --framework's, else $CYTOID_UNITY_IOS_FRAMEWORK's, else the
+# first of these that exists:
+#   ../.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework
+#   ../.cytoid_game_core/artifacts/unity/ios/UnityFramework.xcframework/ios-arm64/UnityFramework.framework
+# A path to a .xcframework is resolved to that ios-arm64 device slice, which
+# must exist; the app embeds a .framework, never the .xcframework container.
+#
+# Usage: embed_ios_unity_framework.sh <App.app> [--sign <identity>] [--framework <UnityFramework.framework | UnityFramework.xcframework>]
 #   --sign <identity>     codesign identity; "-" means ad hoc
-#   --framework <path>    source framework (default: $CYTOID_UNITY_IOS_FRAMEWORK,
-#                         else ../.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework)
+#   --framework <path>    source .framework or .xcframework (default: $CYTOID_UNITY_IOS_FRAMEWORK,
+#                         else the artifact paths above)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,7 +48,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -61,7 +68,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$APP" ]]; then
-  echo "usage: $0 <App.app> [--sign <identity>] [--framework <path/to/UnityFramework.framework>]" >&2
+  echo "usage: $0 <App.app> [--sign <identity>] [--framework <UnityFramework.framework | UnityFramework.xcframework>]" >&2
   exit 2
 fi
 
@@ -70,17 +77,47 @@ if [[ ! -d "$APP" || "$APP" != *.app ]]; then
   exit 1
 fi
 
+ARTIFACTS="$ROOT/../.cytoid_game_core/artifacts/unity/ios"
 if [[ -z "$SRC" ]]; then
   if [[ -n "${CYTOID_UNITY_IOS_FRAMEWORK:-}" ]]; then
     SRC="$CYTOID_UNITY_IOS_FRAMEWORK"
   else
-    SRC="$ROOT/../.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework"
+    for candidate in \
+      "$ARTIFACTS/UnityFramework.framework" \
+      "$ARTIFACTS/UnityFramework.xcframework/ios-arm64/UnityFramework.framework"; do
+      if [[ -d "$candidate" ]]; then
+        SRC="$candidate"
+        break
+      fi
+    done
   fi
 fi
 
-if [[ ! -d "$SRC" || "$SRC" != *.framework ]]; then
-  echo "error: $SRC is not an existing directory ending in .framework" >&2
-  echo "hint: pass --framework <path/to/UnityFramework.framework> or set CYTOID_UNITY_IOS_FRAMEWORK" >&2
+if [[ -z "$SRC" ]]; then
+  echo "error: no UnityFramework.framework found under $ARTIFACTS" >&2
+  echo "hint: pass --framework <path>, set CYTOID_UNITY_IOS_FRAMEWORK, or build the iOS core artifacts (Unity: Cytoid -> Build iOS Core Artifacts)" >&2
+  exit 1
+fi
+
+if [[ ! -d "$SRC" ]]; then
+  echo "error: $SRC is not an existing directory" >&2
+  echo "hint: pass --framework <path/to/UnityFramework.framework or .xcframework> or set CYTOID_UNITY_IOS_FRAMEWORK" >&2
+  exit 1
+fi
+
+# An .xcframework is a container of slices; the app embeds the device one.
+if [[ "$SRC" == *.xcframework ]]; then
+  SLICE="$SRC/ios-arm64/UnityFramework.framework"
+  if [[ ! -d "$SLICE" ]]; then
+    echo "error: $SRC has no ios-arm64 device slice at $SLICE" >&2
+    echo "hint: the current Unity iOS export is device-only; pass --framework <path/to/UnityFramework.framework> to embed a specific slice" >&2
+    exit 1
+  fi
+  SRC="$SLICE"
+fi
+
+if [[ "$SRC" != *.framework ]]; then
+  echo "error: $SRC is not a directory ending in .framework or .xcframework" >&2
   exit 1
 fi
 

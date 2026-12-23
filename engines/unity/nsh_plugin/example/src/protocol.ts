@@ -576,17 +576,21 @@ export interface PlaySessionHooks {
   onInbound?: (e: Envelope) => void;
 }
 
+/** What the host asks of the engine beyond `send` / `on`: `clearActiveSession` is on
+ * every bridge built with #6 (the watchdog's cleanup); an older one lacks it. */
 interface SendableEngine {
   send(envelopeJson: string): void;
   on(event: string, listener: (message: string) => void): () => void;
+  clearActiveSession?(sessionId: string): void;
 }
 
 /**
  * One v2 gameplay session: sends `session.start` (with `sessionId` as the
  * envelope id), resolves with the matching `session.result`, rejects with
  * `CytoidGameCoreSessionFailedException` on `session.failed` / rejected start,
- * and arms the host-side `health.check` watchdog once `session.started`
- * arrives. Mirrors `play_session.dart` + `health_check_watchdog_config.dart`.
+ * and arms the host-side `health.check` watchdog the moment `session.start` is
+ * sent — an engine that never answers the start must not hang the host either.
+ * Mirrors `play_session.dart` + `health_check_watchdog_config.dart`.
  */
 export class PlaySession {
   readonly sessionId: string;
@@ -727,6 +731,21 @@ export class PlaySession {
           if (!responded) {
             // The host does NOT inject a synthetic session.failed onto the
             // stream: the failure is the PlaySession.run promise rejecting.
+            // Best effort, in order: tell the engine (a Unity that is merely
+            // slow still tears the chart down), then free the bridge's active
+            // session so the runtime is `ready` for the next play rather than
+            // `busy` with a session that will never answer. Neither may throw
+            // into the rejection: the watchdog's verdict is the one that counts.
+            try {
+              this.cancel("unknown");
+            } catch {
+              // The engine refused the cancel; nothing more to ask of it.
+            }
+            try {
+              (engine as SendableEngine).clearActiveSession?.(sessionId);
+            } catch {
+              // An older bridge without the cleanup, or one that refused.
+            }
             finish(
               false,
               new CytoidGameCoreSessionFailedException(
@@ -750,10 +769,10 @@ export class PlaySession {
         if (settled) return;
         if (e.id !== sessionId) return;
         if (e.type === "session.started") {
-          if (!started) {
-            started = true;
-            scheduleNextCheck();
-          }
+          // The watchdog was armed when `session.start` went out and arms
+          // itself again after every check: a second timer here would run a
+          // second chain of checks alongside the first.
+          started = true;
           return;
         }
         if (e.type === "session.result") {
@@ -786,6 +805,9 @@ export class PlaySession {
       } catch (error) {
         finish(false, error instanceof Error ? error : new Error(String(error)));
       }
+      // Armed from the start itself: an unanswered `session.start` (no
+      // `session.started`) is exactly the freeze the watchdog exists for.
+      scheduleNextCheck();
     });
   }
 

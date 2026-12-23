@@ -2,11 +2,13 @@
  * The playground's bundled levels and the v2 `session.start` builder
  * (ported from the former Flutter playground's `example_level.dart`).
  *
- * `assetPrefix` / `destSubdir` are kept from the nsh playground's
- * `protocol.ts`: on Android `UnityEngine.materializeAssetDir` unzips
- * `Levels/io.cytoid.8bit_adventurer.cytoidlevel` out of `cytoid-unity-core.aar`
- * into `levels/io.cytoid.8bit_adventurer`, so those two strings are a contract
- * with the AAR and must not change.
+ * `assetPrefix` is kept from the nsh playground's `protocol.ts`: on Android
+ * `UnityEngine.materializeAssetDir` unzips `Levels/io.cytoid.8bit_adventurer.cytoidlevel`
+ * out of `cytoid-unity-core.aar`, so that string is a contract with the AAR
+ * and must not change. `destSubdir` is only the host's extraction directory
+ * (`<cache>/cytoid/<destSubdir>`); it is derived from the level's id and
+ * version, because the extraction is marked done with a sentinel file and
+ * never redone — an updated bundle must not be served from the old copy.
  */
 import { UnityEngine } from "cytoid-unity-engine";
 import { toModWireList, toSessionMode, type ExampleMods } from "./example_mods";
@@ -48,8 +50,18 @@ export interface ExampleLevel {
   readonly difficulties: readonly ExampleDifficulty[];
   /** The directory the host copies into the VFS (Android: an AAR entry). */
   readonly assetPrefix: string;
-  /** The VFS sub-directory `materializeAssetDir` extracts into. */
+  /** The VFS sub-directory `materializeAssetDir` extracts into: the level's directory, scoped by `/v<version>`. */
   readonly destSubdir: string;
+}
+
+/**
+ * A bundled level with its `destSubdir` derived: `<subdir>/v<version>`, so a new
+ * version of the bundle extracts into a new directory instead of reusing the
+ * sentinel-marked copy of the old one. `subdir` is the un-versioned directory
+ * the level always extracted into.
+ */
+function bundledLevel(level: Omit<ExampleLevel, "destSubdir">, subdir: string): ExampleLevel {
+  return { ...level, destSubdir: `${subdir}/v${level.version}` };
 }
 
 export function defaultDifficulty(level: ExampleLevel): ExampleDifficulty {
@@ -79,7 +91,7 @@ function difficultyLabel(type: string): string {
 }
 
 /** Bundled sample level: 8bit Adventurer (io.cytoid.8bit_adventurer). */
-export const LEVEL_8BIT_ADVENTURER: ExampleLevel = {
+export const LEVEL_8BIT_ADVENTURER: ExampleLevel = bundledLevel({
   id: "io.cytoid.8bit_adventurer",
   version: "2",
   title: "8bit Adventurer",
@@ -99,11 +111,10 @@ export const LEVEL_8BIT_ADVENTURER: ExampleLevel = {
     { type: "extreme", label: "Extreme", level: 14, chartAsset: "ex.txt", storyboardAsset: "storyboard.json" },
   ],
   assetPrefix: "Levels/io.cytoid.8bit_adventurer.cytoidlevel",
-  destSubdir: "levels/io.cytoid.8bit_adventurer",
-};
+}, "levels/io.cytoid.8bit_adventurer");
 
 /** Bundled sample level: Offset Setting Guide (teages.offset_guide), hidden from the song list. */
-export const LEVEL_OFFSET_GUIDE: ExampleLevel = {
+export const LEVEL_OFFSET_GUIDE: ExampleLevel = bundledLevel({
   id: "teages.offset_guide",
   version: "3",
   title: "Offset Setting Guide",
@@ -116,8 +127,7 @@ export const LEVEL_OFFSET_GUIDE: ExampleLevel = {
   musicAsset: "music.ogg",
   difficulties: [{ type: "extreme", label: "Offset test", level: 0, chartAsset: "Chart.txt" }],
   assetPrefix: "levels/offset_guide",
-  destSubdir: "levels/offset_guide",
-};
+}, "levels/offset_guide");
 
 /** The playable song list (`ExampleLevelRepository.loadLevels`): every level folder except the hidden guide, by title. */
 export const PLAYABLE_LEVELS: readonly ExampleLevel[] = [LEVEL_8BIT_ADVENTURER].slice().sort((a, b) =>

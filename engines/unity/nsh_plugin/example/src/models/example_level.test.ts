@@ -19,7 +19,8 @@ test("the playable list is 8bit Adventurer and its metadata is the AAR contract"
   expect(level.charter).toBe("TAR1412 vs HUNTER");
   expect(level.version).toBe("2");
   expect(level.assetPrefix).toBe("Levels/io.cytoid.8bit_adventurer.cytoidlevel");
-  expect(level.destSubdir).toBe("levels/io.cytoid.8bit_adventurer");
+  // Version-scoped: a new bundle version extracts into a new directory.
+  expect(level.destSubdir).toBe("levels/io.cytoid.8bit_adventurer/v2");
   expect(level.backgroundAsset).toBe("bg.jpg");
   expect(level.musicAsset).toBe("music.mp3");
   expect(level.difficulties).toEqual([
@@ -40,7 +41,7 @@ test("the playable list is 8bit Adventurer and its metadata is the AAR contract"
 test("the offset guide is the hidden global-calibration level", () => {
   expect(LEVEL_OFFSET_GUIDE.id).toBe("teages.offset_guide");
   expect(LEVEL_OFFSET_GUIDE.assetPrefix).toBe("levels/offset_guide");
-  expect(LEVEL_OFFSET_GUIDE.destSubdir).toBe("levels/offset_guide");
+  expect(LEVEL_OFFSET_GUIDE.destSubdir).toBe("levels/offset_guide/v3");
   expect(LEVEL_OFFSET_GUIDE.difficulties).toEqual([
     { type: "extreme", label: "Offset test", level: 0, chartAsset: "Chart.txt" },
   ]);

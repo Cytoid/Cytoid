@@ -88,6 +88,10 @@ pub const MODS: [&str; 15] = [
 /// The five settings groups of a full snapshot.
 pub const SETTINGS_GROUPS: [&str; 5] = ["profile", "runtime", "visual", "audio", "noteStyle"];
 
+/// How many recently ended sessions the mock remembers, so a late cancel for
+/// one of them is `not_active` rather than `unknown_session`.
+const ENDED_CAPACITY: usize = 64;
+
 #[derive(Debug)]
 struct Pending {
     mode: String,
@@ -100,8 +104,14 @@ struct Pending {
 #[derive(Debug, Default)]
 pub struct MockGameCoreBridge {
     pending: HashMap<String, Pending>,
+    /// Sessions whose cancel was issued and has not completed yet. A mock
+    /// cancel completes within the call that issues it, so this is emptied
+    /// again before `session_cancel` returns: it is kept for the spec's
+    /// `already_cancelling` row (a cancel that is genuinely in flight) and
+    /// never grows.
     cancelling: HashSet<String>,
-    /// Recently ended sessions, for `not_active` cancels (bounded).
+    /// Recently ended sessions (by result, cancel or rejection), for
+    /// `not_active` cancels (bounded to [`ENDED_CAPACITY`]).
     ended: VecDeque<String>,
     /// A ready timer is pending: `engine.ready` comes once per startup.
     ready_pending: bool,
@@ -196,6 +206,10 @@ impl MockGameCoreBridge {
                 if sm.active_session_id() != Some(session.as_str()) {
                     return None;
                 }
+                // A normally completed session is ended too: a cancel that
+                // arrives after its result is `not_active`, as the spec's
+                // table says, not `unknown_session`.
+                self.record_ended(&session);
                 self.pending.remove(&session).map(|p| p.result)
             }
             Emit::SampleLogs { session } => (sm.active_session_id() == Some(session.as_str()))
@@ -424,13 +438,22 @@ impl MockGameCoreBridge {
             .map(|p| (p.mode, p.mods))
             .unwrap_or_default();
         sm.on_session_ended();
-        self.ended.push_back(session.to_owned());
-        while self.ended.len() > 64 {
-            self.ended.pop_front();
-        }
+        self.record_ended(session);
         let mut result = self.base_result(session, &mode, &mods);
         result["outcome"] = json!({ "kind": "cancelled", "reason": reason });
+        // The cancelled result is the whole cancel: nothing is left in flight,
+        // so a session started again under the same id cancels cleanly too.
+        self.cancelling.remove(session);
         Envelope::new(session, message_type::SESSION_RESULT, result).to_json()
+    }
+
+    /// Remembers `session` as ended, keeping only the most recent
+    /// [`ENDED_CAPACITY`] (a long-lived mock must not grow with its sessions).
+    fn record_ended(&mut self, session: &str) {
+        self.ended.push_back(session.to_owned());
+        while self.ended.len() > ENDED_CAPACITY {
+            self.ended.pop_front();
+        }
     }
 
     fn health_check(&mut self, sm: &RuntimeStateMachine, envelope: &Envelope) -> String {
@@ -497,7 +520,7 @@ impl MockGameCoreBridge {
         mods: &[String],
         error: GameCoreError,
     ) -> String {
-        self.ended.push_back(session.to_owned());
+        self.record_ended(session);
         let mut result = self.base_result(session, mode, mods);
         result["outcome"] = json!({ "kind": "rejected" });
         result["error"] = error.to_value();
@@ -1075,6 +1098,89 @@ mod tests {
             message_type::SESSION_CANCEL,
             json!({ "reason": reason }),
         )
+    }
+
+    fn cancel_code(
+        mock: &mut MockGameCoreBridge,
+        sm: &mut RuntimeStateMachine,
+        id: &str,
+    ) -> String {
+        let out = mock.on_outbound(sm, &cancel(id, "userBack")).remove(0);
+        let env = Envelope::parse(&mock.resolve(out.emit, sm).unwrap()).unwrap();
+        assert_eq!(env.kind, "engine.error", "{id}");
+        env.payload["error"]["code"].as_str().unwrap().to_owned()
+    }
+
+    fn launch_as(id: &str) -> Envelope {
+        Envelope {
+            id: id.to_owned(),
+            ..launch("ranked")
+        }
+    }
+
+    #[test]
+    fn completed_sessions_cancel_not_active_and_the_bookkeeping_stays_bounded() {
+        let (mut mock, mut sm) = started();
+        // A normally completed session: its result resolves, and a cancel that
+        // comes after it is `not_active` (it used to be `unknown_session`).
+        mock.on_outbound(&mut sm, &launch("ranked"));
+        let result = mock
+            .resolve(
+                Emit::Result {
+                    session: "s1".into(),
+                },
+                &sm,
+            )
+            .unwrap();
+        assert_eq!(
+            Envelope::parse(&result).unwrap().payload["outcome"]["kind"],
+            "completed"
+        );
+        sm.on_session_ended();
+        assert_eq!(
+            cancel_code(&mut mock, &mut sm, "s1"),
+            "not_active",
+            "a finished session is remembered as ended"
+        );
+        assert!(mock.cancelling.is_empty());
+
+        // The same id, started again and cancelled: a real cancel. (With the
+        // cancel set never cleaned, this was `already_cancelling`.)
+        mock.on_outbound(&mut sm, &launch("ranked"));
+        let out = mock
+            .on_outbound(&mut sm, &cancel("s1", "userBack"))
+            .remove(0);
+        let env = Envelope::parse(&mock.resolve(out.emit, &sm).unwrap()).unwrap();
+        assert_eq!(env.kind, "session.result");
+        assert_eq!(env.payload["outcome"]["kind"], "cancelled");
+        assert!(
+            mock.cancelling.is_empty(),
+            "a completed cancel leaves nothing in flight"
+        );
+
+        // A long-lived engine: both records stay bounded, the oldest evicted.
+        for i in 0..100 {
+            let id = format!("c{i}");
+            mock.on_outbound(&mut sm, &launch_as(&id));
+            let out = mock
+                .on_outbound(&mut sm, &cancel(&id, "userBack"))
+                .remove(0);
+            let env = Envelope::parse(&mock.resolve(out.emit, &sm).unwrap()).unwrap();
+            assert_eq!(env.kind, "session.result", "{id}");
+        }
+        assert!(mock.cancelling.is_empty());
+        assert!(mock.ended.len() <= ENDED_CAPACITY);
+        assert_eq!(
+            cancel_code(&mut mock, &mut sm, "c99"),
+            "not_active",
+            "the most recent are remembered"
+        );
+        assert_eq!(
+            cancel_code(&mut mock, &mut sm, "c0"),
+            "unknown_session",
+            "the oldest are forgotten"
+        );
+        assert_eq!(sm.state(), RuntimeState::Ready);
     }
 
     #[test]

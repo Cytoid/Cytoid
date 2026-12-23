@@ -12,7 +12,8 @@
 #
 # Usage: tool/prepare_android_artifacts.sh
 # Env:   CYTOID_UNITY_ANDROID_ARTIFACTS_DIR  override the source artifact dir
-#        ANDROID_HOME / ANDROID_SDK_ROOT      Android SDK location
+#        ANDROID_HOME / ANDROID_SDK_ROOT      Android SDK location (required:
+#                                             its android.jar compiles the JNI host jar)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,23 +50,27 @@ if [[ -n "$SDK" ]]; then
 fi
 
 # Step 1: compile the JNI host Java sources into a jar (Java 11 bytecode).
+# Without android.jar the jar cannot be built, and `nsh run/package --target
+# android` stops on the missing library anyway: fail here, before anything is
+# copied, rather than leave a half-prepared tree behind with a warning.
 mkdir -p "$LIBS"
 if [[ -z "$ANDROID_JAR" ]]; then
-  echo "warning: Android SDK not found: set ANDROID_HOME — cytoid-unity-callback.jar was NOT compiled; nsh run/package --target android will need it" >&2
-else
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
-  mkdir -p "$TMP/classes"
-  javac --release 11 -encoding UTF-8 \
-    -classpath "$ANDROID_JAR" \
-    -d "$TMP/classes" \
-    "$CRATE"/android/java/org/cytoid/gamecore/*.java
-  rm -f "$LIBS/cytoid-unity-callback.jar"
-  (cd "$TMP/classes" && jar --create --file "$LIBS/cytoid-unity-callback.jar" .)
-  rm -rf "$TMP"
-  trap - EXIT
-  echo "compiled cytoid-unity-callback.jar (Java 11 bytecode) against $ANDROID_JAR"
+  echo "error: no android.jar found: looked for platforms/android-*/android.jar under ANDROID_HOME, ANDROID_SDK_ROOT, ~/Library/Android/sdk and ~/Android/Sdk" >&2
+  echo "hint: install an Android platform (Android Studio's SDK Manager, or sdkmanager \"platforms;android-35\") or set ANDROID_HOME; cytoid-unity-callback.jar cannot be compiled without it" >&2
+  exit 1
 fi
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/classes"
+javac --release 11 -encoding UTF-8 \
+  -classpath "$ANDROID_JAR" \
+  -d "$TMP/classes" \
+  "$CRATE"/android/java/org/cytoid/gamecore/*.java
+rm -f "$LIBS/cytoid-unity-callback.jar"
+(cd "$TMP/classes" && jar --create --file "$LIBS/cytoid-unity-callback.jar" .)
+rm -rf "$TMP"
+trap - EXIT
+echo "compiled cytoid-unity-callback.jar (Java 11 bytecode) against $ANDROID_JAR"
 
 # Step 2: copy the AARs and sanitize cytoid-unity-core.aar's manifest.
 mkdir -p "$LIBS" "$OUT"
@@ -165,8 +170,8 @@ echo
 echo "Android libraries in $LIBS:"
 ls -lh "$LIBS"
 echo
-echo "Android SDK used: ${SDK:-none (not found; cytoid-unity-callback.jar was not compiled)}"
-echo "android.jar: ${ANDROID_JAR:-not found}"
+echo "Android SDK used: $SDK"
+echo "android.jar: $ANDROID_JAR"
 echo "sanitized activity:"
 echo "$SANITIZED_ACTIVITY"
 

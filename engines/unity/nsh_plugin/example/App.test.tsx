@@ -223,6 +223,54 @@ test("tier debug validates maxHealth and launches a tier session", async () => {
   expect(app.shows("id:tier-start")).toBe(true);
 });
 
+test("the Tier form keeps its values across a play and back", async () => {
+  const app = await open("./App.tsx");
+  await app.press("id:nav-bar-tier");
+  await app.clear("id:tier-id");
+  await app.type("id:tier-id", "stage-two");
+  await app.clear("id:tier-max-health");
+  await app.type("id:tier-max-health", "500");
+  expect(app.value("id:tier-id")).toBe("stage-two");
+
+  // A play unmounts Home (the game route replaces it) and ends on the result route.
+  await app.press("id:tier-start");
+  await app.waitUntil(() => app.shows("id:result-outcome"), { timeout: 8000 });
+  expect(app.texts().join(" | ")).toContain("/ 500");
+
+  // Back on the Tier screen: the user's inputs are still there.
+  await app.press("id:result-back");
+  expect(app.shows("id:tier-start")).toBe(true);
+  expect(app.value("id:tier-id")).toBe("stage-two");
+  expect(app.value("id:tier-max-health")).toBe("500");
+});
+
+test("tier debug refuses fractional and malformed numbers instead of truncating them", async () => {
+  const { app, sent } = await openWithSend();
+  await app.press("id:nav-bar-tier");
+
+  // `parseInt("2.9")` used to launch stage 2.
+  await app.clear("id:tier-stage-index");
+  await app.type("id:tier-stage-index", "2.9");
+  await app.press("id:tier-start");
+  await app.waitUntil(() => app.texts().includes("stageIndex must be a non-negative integer."), {
+    timeout: 5000,
+  });
+  expect(app.shows("id:tier-start")).toBe(true);
+  expect(app.shows("id:game-screen")).toBe(false);
+  expect(sent.filter((e) => e.type === "session.start")).toEqual([]);
+
+  // `parseFloat("1.2.3")` used to launch with maxHealth 1.2.
+  await app.clear("id:tier-max-health");
+  await app.type("id:tier-max-health", "1.2.3");
+  await app.press("id:tier-start");
+  await app.waitUntil(() => app.texts().includes("maxHealth must be a non-negative number."), {
+    timeout: 5000,
+  });
+  expect(app.shows("id:tier-start")).toBe(true);
+  expect(app.shows("id:game-screen")).toBe(false);
+  expect(sent.filter((e) => e.type === "session.start")).toEqual([]);
+});
+
 test("the logs tab shows logs.batch entries and clears them", async () => {
   const app = await open("./App.tsx");
   await app.press("id:level-io.cytoid.8bit_adventurer-hard");

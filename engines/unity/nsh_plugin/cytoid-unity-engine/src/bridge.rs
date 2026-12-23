@@ -497,9 +497,19 @@ impl SharedBridge {
     /// session fails with `runtime_surface_lost` (the synthesized envelope
     /// reaches the host as any other); otherwise the runtime needs a full
     /// restart and goes back to `unavailable`. Whether a session failed.
+    ///
+    /// The engine is gone, so the generation it last reported is forgotten
+    /// too (lock order as `on_inbound`: `state`, then `engine_generation`):
+    /// the next `engine.ready` is a new engine's whatever generation it
+    /// says, as a restarted Unity counts from 1 again — kept, that ready
+    /// would pass for a duplicate and the runtime would never recover.
     pub fn on_surface_destroyed(&self) -> bool {
         let failed = {
             let mut sm = self.state.lock().expect("state lock");
+            *self
+                .engine_generation
+                .lock()
+                .expect("engine generation lock") = None;
             let failed = sm
                 .active_session_id()
                 .map(str::to_owned)
@@ -584,10 +594,17 @@ impl SharedBridge {
     }
 
     /// The Unity runtime could not start or load: the same routing as a
-    /// send failure, with the error the platform reported.
+    /// send failure, with the error the platform reported. The generation
+    /// the engine last reported is forgotten: what comes up after a failed
+    /// start is a new engine, whose `engine.ready` must apply (as after
+    /// [`Self::on_surface_destroyed`]).
     pub fn report_start_failure(&self, error: GameCoreError) {
         let json = {
             let mut sm = self.state.lock().expect("state lock");
+            *self
+                .engine_generation
+                .lock()
+                .expect("engine generation lock") = None;
             match sm.active_session_id().map(str::to_owned) {
                 Some(session) => {
                     self.synthesize_locked(&mut sm, RuntimeFailureTrigger::Unreachable, &session)
@@ -600,6 +617,23 @@ impl SharedBridge {
         };
         if let Some(json) = json {
             self.on_inbound(&json);
+        }
+    }
+
+    /// The host gives up on the active session — its `health.check`
+    /// watchdog timed out — so the runtime is not left `busy` with a
+    /// session that will never answer: the bridge forgets the session, the
+    /// runtime is `ready` again (from `suspended`, on resume) and the
+    /// `wait_for_ready` waiters are woken. A no-op for any other id: a newer
+    /// session is never touched by an older one's watchdog.
+    pub fn clear_active_session(&self, session_id: &str) {
+        let mut sm = self.state.lock().expect("state lock");
+        if sm.active_session_id() != Some(session_id) {
+            return;
+        }
+        sm.on_session_ended();
+        if self.ready_result_locked(&sm).is_some() {
+            self.wake_ready_waiters();
         }
     }
 
@@ -1447,6 +1481,174 @@ mod tests {
         );
         shared.on_resume();
         assert_eq!(shared.state(), RuntimeState::Busy);
+    }
+
+    fn generation(shared: &SharedBridge) -> u64 {
+        serde_json::from_str::<Value>(&shared.snapshot_json()).unwrap()["generation"]
+            .as_u64()
+            .unwrap()
+    }
+
+    fn engine_ready(id: &str, generation: u64) -> String {
+        Envelope::new(
+            id,
+            message_type::ENGINE_READY,
+            json!({ "engine": "mock", "generation": generation }),
+        )
+        .to_json()
+    }
+
+    #[test]
+    fn a_restarted_engine_ready_applies_after_an_idle_surface_loss() {
+        let shared = mock();
+        ready(&shared);
+        drain(&shared);
+        assert_eq!(generation(&shared), 1);
+        assert!(!shared.on_surface_destroyed(), "idle: reset, no failure");
+        assert_eq!(shared.state(), RuntimeState::Unavailable);
+        assert_eq!(
+            *shared.engine_generation.lock().unwrap(),
+            None,
+            "the destroyed engine's generation is forgotten"
+        );
+        // The host asks for the runtime again; the new engine counts from 1.
+        shared.mock_ensure_runtime_started();
+        assert_eq!(shared.state(), RuntimeState::Starting);
+        fire_deferred(&shared, |_| false);
+        shared.on_inbound(&engine_ready("r2", 1));
+        assert_eq!(shared.state(), RuntimeState::Ready, "the ready applies");
+        assert_eq!(generation(&shared), 2, "the host's generation moves on");
+        assert_eq!(
+            drain(&shared)
+                .iter()
+                .map(|e| e.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["engine.ready"],
+            "no session failed: none was active"
+        );
+        assert_eq!(
+            Box::pin(shared.wait_for_ready(None))
+                .as_mut()
+                .poll(&mut noop_cx()),
+            Poll::Ready(Ok(()))
+        );
+        // From here on the same generation is the duplicate it is.
+        shared.on_inbound(&engine_ready("r3", 1));
+        assert_eq!(generation(&shared), 2, "a duplicate ready changes nothing");
+    }
+
+    #[test]
+    fn a_restarted_engine_ready_recovers_a_runtime_failed_by_surface_loss() {
+        let shared = mock();
+        ready(&shared);
+        outbound(&shared, &start("s1")).unwrap();
+        fire_deferred(&shared, |s| s.delay.is_zero());
+        drain(&shared);
+        assert!(shared.on_surface_destroyed(), "the session failed");
+        assert_eq!(shared.state(), RuntimeState::Failed);
+        assert_eq!(*shared.engine_generation.lock().unwrap(), None);
+        let got = drain(&shared);
+        assert_eq!(got[0].kind, "session.failed");
+        assert_eq!(got[0].payload["error"]["code"], "runtime_surface_lost");
+        // Kept, the seen generation would make this ready a duplicate and
+        // the runtime would stay failed for the rest of the run.
+        shared.on_inbound(&engine_ready("r2", 1));
+        assert_eq!(shared.state(), RuntimeState::Ready, "the runtime recovers");
+        assert_eq!(shared.active_session_id(), None);
+        assert_eq!(generation(&shared), 2);
+        assert_eq!(
+            drain(&shared)
+                .iter()
+                .map(|e| e.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["engine.ready"],
+            "the session failed once, at the surface loss"
+        );
+        assert_eq!(
+            Box::pin(shared.wait_for_ready(None))
+                .as_mut()
+                .poll(&mut noop_cx()),
+            Poll::Ready(Ok(()))
+        );
+    }
+
+    #[test]
+    fn a_start_failure_forgets_the_generation_so_the_next_ready_recovers() {
+        let shared = mock();
+        ready(&shared);
+        drain(&shared);
+        shared.report_start_failure(GameCoreError::runtime_unavailable(
+            "no activity in front to launch Unity from",
+        ));
+        assert_eq!(shared.state(), RuntimeState::Failed);
+        assert_eq!(*shared.engine_generation.lock().unwrap(), None);
+        let got = drain(&shared);
+        assert_eq!(got[0].kind, "engine.error");
+        assert_eq!(got[0].payload["error"]["code"], "runtime_unavailable");
+        // The host retries and the engine comes up, counting from 1 again.
+        shared.on_inbound(&engine_ready("r2", 1));
+        assert_eq!(shared.state(), RuntimeState::Ready);
+        assert_eq!(generation(&shared), 2);
+        assert_eq!(
+            drain(&shared)
+                .iter()
+                .map(|e| e.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["engine.ready"]
+        );
+    }
+
+    #[test]
+    fn clearing_the_active_session_frees_a_runtime_the_watchdog_gave_up_on() {
+        let shared = mock();
+        ready(&shared);
+        outbound(&shared, &start("s1")).unwrap();
+        fire_deferred(&shared, |s| s.delay.is_zero());
+        drain(&shared);
+        assert_eq!(shared.state(), RuntimeState::Busy);
+        // Another id is not the active session: nothing changes.
+        shared.clear_active_session("other");
+        assert_eq!(shared.active_session_id().as_deref(), Some("s1"));
+        assert_eq!(shared.state(), RuntimeState::Busy);
+        shared.clear_active_session("s1");
+        assert_eq!(shared.active_session_id(), None);
+        assert_eq!(shared.state(), RuntimeState::Ready);
+        shared.on_suspend();
+        assert_eq!(shared.state(), RuntimeState::Suspended);
+        shared.on_resume();
+        assert_eq!(shared.state(), RuntimeState::Ready);
+        assert_eq!(
+            Box::pin(shared.wait_for_ready(None))
+                .as_mut()
+                .poll(&mut noop_cx()),
+            Poll::Ready(Ok(())),
+            "no stuck busy: ready at once"
+        );
+        // Again: nothing left to clear.
+        shared.clear_active_session("s1");
+        assert_eq!(shared.state(), RuntimeState::Ready);
+        // Suspended with the session (the Activity paused mid-play): the
+        // session goes, resume lands on ready, and a waiter is woken.
+        outbound(&shared, &start("s2")).unwrap();
+        fire_deferred(&shared, |s| s.delay.is_zero());
+        drain(&shared);
+        shared.on_suspend();
+        let mut waiter = Box::pin(shared.wait_for_ready(None));
+        assert!(waiter.as_mut().poll(&mut noop_cx()).is_pending());
+        assert_eq!(shared.ready_waiters.lock().unwrap().len(), 1);
+        shared.clear_active_session("s2");
+        assert_eq!(shared.active_session_id(), None);
+        assert!(
+            shared.ready_waiters.lock().unwrap().is_empty(),
+            "the waiter is woken"
+        );
+        assert_eq!(waiter.as_mut().poll(&mut noop_cx()), Poll::Ready(Ok(())));
+        shared.on_resume();
+        assert_eq!(shared.state(), RuntimeState::Ready, "not a stale busy");
+        // The mock's own late emissions for the cleared session are dropped.
+        fire_deferred(&shared, |_| true);
+        assert_eq!(shared.state(), RuntimeState::Ready);
+        assert!(drain(&shared).is_empty());
     }
 
     #[test]

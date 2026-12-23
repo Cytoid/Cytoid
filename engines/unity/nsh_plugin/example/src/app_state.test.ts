@@ -21,16 +21,22 @@ type Listener = (message: string) => void;
 class FakeEngine {
   readonly calls = { ensureRuntimeStarted: 0, showGameSurface: 0, hideGameSurface: 0, waitForReady: 0 };
   readonly sent: Envelope[] = [];
+  /** `hideGameSurface` calls and the test's own marks, in order. */
+  readonly events: string[] = [];
   showGameSurfaceGate: Promise<void> | null = null;
   waitForReadyGate: Promise<void> | null = null;
+  /** What `waitForReady` rejects with, if anything. */
+  waitForReadyError: Error | null = null;
+  mode = "mock";
+  state = "ready";
   private readonly listeners = new Set<Listener>();
 
   getEngineMode(): string {
-    return "mock";
+    return this.mode;
   }
 
   queryRuntimeStatus(): string {
-    return JSON.stringify({ engine: "mock", mode: "mock", state: "ready", generation: 1 });
+    return JSON.stringify({ engine: this.mode, mode: this.mode, state: this.state, generation: 1 });
   }
 
   ensureRuntimeStarted(): void {
@@ -44,10 +50,12 @@ class FakeEngine {
 
   hideGameSurface(): void {
     this.calls.hideGameSurface++;
+    this.events.push("hide");
   }
 
   async waitForReady(): Promise<void> {
     this.calls.waitForReady++;
+    if (this.waitForReadyError) throw this.waitForReadyError;
     if (this.waitForReadyGate) await this.waitForReadyGate;
   }
 
@@ -103,13 +111,16 @@ async function flush(turns = 6): Promise<void> {
   for (let i = 0; i < turns; i++) await new Promise<void>((r) => setTimeout(r, 0));
 }
 
+/** A state with a short cancel drain (5 ms), so cancels that nobody answers still resolve fast. */
 function makeState(
   fake: FakeEngine,
   materialize?: () => string | Promise<string>,
+  options: { cancelDrainMs?: number } = {},
 ): AppState {
   return new AppState({
     engine: fake as unknown as typeof UnityEngine,
     vfsMaterializer: { materialize: materialize ?? (() => "file:///vfs/") },
+    cancelDrainMs: options.cancelDrainMs ?? 5,
   });
 }
 
@@ -332,4 +343,209 @@ test("cancel after the result route replaced the game route is a no-op", async (
   expect(state.route().kind).toBe("result");
   expect(fake.calls.hideGameSurface).toBe(1);
   expect(fake.cancels()).toEqual([]);
+});
+
+// --- The bounded cancel drain (`cancelGame`) ---------------------------------
+//
+// `session.cancel` goes out first; then `cancelGame` waits, bounded by
+// `cancelDrainMs`, for the engine's `cancelled` result, so Unity has torn the
+// chart down before its surface goes away — and never hangs when it does not.
+
+test("cancel hides the surface only after the engine's cancelled result settles", async () => {
+  const fake = new FakeEngine();
+  const state = makeState(fake, undefined, { cancelDrainMs: 5_000 });
+
+  const push = state.pushGame(ARGS_A);
+  await flush();
+  const startA = fake.starts()[0];
+  expect(fake.calls.hideGameSurface).toBe(0);
+
+  const cancelling = state.cancelGame();
+  // Synchronously: the cancel is out, the phase is Closing, the surface is still up.
+  expect(fake.cancels()).toEqual([
+    { schema: SCHEMA, id: startA.id, type: "session.cancel", payload: { reason: "userBack" } },
+  ]);
+  expect(state.handoff().phase).toBe("Closing");
+  expect(fake.calls.hideGameSurface).toBe(0);
+  expect(state.route().kind).toBe("game");
+
+  // The engine answers well within the window: the hide follows the result, not the timeout.
+  fake.events.push("result");
+  fake.emitResult(startA.id, { kind: "cancelled", reason: "userBack" });
+  await cancelling;
+  expect(fake.events).toEqual(["result", "hide"]);
+  expect(fake.calls.hideGameSurface).toBe(1);
+  expect(state.route().kind).toBe("home");
+  expect(state.handoff().active).toBe(false);
+  expect(await push).toBeNull();
+  // The run's own wind-down hides nothing more.
+  await flush();
+  expect(fake.calls.hideGameSurface).toBe(1);
+  expect(state.route().kind).toBe("home");
+});
+
+test("cancel still hides and pops after the drain when the engine never answers", async () => {
+  const fake = new FakeEngine();
+  const state = makeState(fake, undefined, { cancelDrainMs: 20 });
+
+  const push = state.pushGame(ARGS_A);
+  await flush();
+  const startA = fake.starts()[0];
+
+  const beganAt = Date.now();
+  await state.cancelGame();
+  expect(Date.now() - beganAt).toBeGreaterThanOrEqual(15);
+  expect(fake.calls.hideGameSurface).toBe(1);
+  expect(state.route().kind).toBe("home");
+  expect(await push).toBeNull();
+
+  // The result that never came in time changes nothing when it does.
+  fake.emitResult(startA.id, { kind: "cancelled", reason: "userBack" });
+  await flush();
+  expect(fake.calls.hideGameSurface).toBe(1);
+  expect(state.route().kind).toBe("home");
+  expect(state.handoff().active).toBe(false);
+});
+
+test("a second cancel while one is draining sends nothing and hides nothing more", async () => {
+  const fake = new FakeEngine();
+  const state = makeState(fake, undefined, { cancelDrainMs: 5_000 });
+
+  const push = state.pushGame(ARGS_A);
+  await flush();
+  const startA = fake.starts()[0];
+
+  const first = state.cancelGame();
+  const second = state.cancelGame();
+  expect(fake.cancels().length).toBe(1);
+
+  fake.emitResult(startA.id, { kind: "cancelled", reason: "userBack" });
+  await Promise.all([first, second]);
+  expect(fake.cancels().length).toBe(1);
+  expect(fake.calls.hideGameSurface).toBe(1);
+  expect(state.route().kind).toBe("home");
+  expect(await push).toBeNull();
+});
+
+test("a newer run started during a cancel's drain keeps its surface, route and promise", async () => {
+  const fake = new FakeEngine();
+  const state = makeState(fake, undefined, { cancelDrainMs: 5_000 });
+
+  const pushA = state.pushGame(ARGS_A);
+  await flush();
+  const startA = fake.starts()[0];
+  const cancellingA = state.cancelGame();
+  expect(fake.cancels().length).toBe(1);
+
+  // B starts while A's cancel is still draining.
+  const pushB = state.pushGame(ARGS_B);
+  await flush();
+  const startB = fake.starts()[1];
+  expect(startB).toBeDefined();
+  expect(startB.id).not.toBe(startA.id);
+  expect(fake.calls.showGameSurface).toBe(2);
+  const routeB = state.route();
+  expect(routeB.kind).toBe("game");
+
+  // A's cancelled result lands: A winds down and answers null, touching nothing of B's.
+  fake.emitResult(startA.id, { kind: "cancelled", reason: "userBack" });
+  await cancellingA;
+  expect(fake.calls.hideGameSurface).toBe(0);
+  expect(gameToken(state.route())).toBe(gameToken(routeB));
+  expect(await pushA).toBeNull();
+  expect(state.handoff().active).toBe(true);
+
+  // B completes normally.
+  fake.emitResult(startB.id, { kind: "completed" });
+  await flush();
+  expect(fake.calls.hideGameSurface).toBe(1);
+  const route = state.route();
+  expect(route.kind).toBe("result");
+  if (route.kind === "result") expect(route.args.result.outcome.kind).toBe("completed");
+  expect(await pushB).toBeNull();
+});
+
+// --- `startRuntime` (the Logs tab's "Start Runtime") ---------------------------
+
+test("startRuntime on the mock resumes a suspended engine and waits for ready", async () => {
+  const fake = new FakeEngine();
+  fake.state = "suspended";
+  const state = makeState(fake);
+
+  await state.startRuntime();
+
+  expect(fake.calls.ensureRuntimeStarted).toBe(1);
+  expect(fake.calls.showGameSurface).toBe(1);
+  expect(fake.calls.waitForReady).toBe(1);
+  expect(state.snackbars()).toEqual([]);
+});
+
+test("startRuntime on the mock with a ready engine waits without surfacing", async () => {
+  const fake = new FakeEngine();
+  fake.state = "ready";
+  const state = makeState(fake);
+
+  await state.startRuntime();
+
+  expect(fake.calls.showGameSurface).toBe(0);
+  expect(fake.calls.waitForReady).toBe(1);
+  expect(state.snackbars()).toEqual([]);
+});
+
+test("startRuntime on real Unity never surfaces the engine or waits while it is starting or suspended", async () => {
+  for (const stateName of ["starting", "suspended"] as const) {
+    const fake = new FakeEngine();
+    fake.mode = "unity";
+    fake.state = stateName;
+    const state = makeState(fake);
+
+    await state.startRuntime();
+
+    expect(fake.calls.ensureRuntimeStarted).toBe(1);
+    expect(fake.calls.showGameSurface).toBe(0);
+    expect(fake.calls.waitForReady).toBe(0);
+    expect(state.snackbars().map((s) => s.message)).toEqual([
+      "Runtime is " + stateName + " — launch a level to surface Unity.",
+    ]);
+  }
+});
+
+test("startRuntime on real Unity answers at once when the engine is ready or failed", async () => {
+  const ready = new FakeEngine();
+  ready.mode = "unity";
+  ready.state = "ready";
+  const readyState = makeState(ready);
+  await readyState.startRuntime();
+  expect(ready.calls.showGameSurface).toBe(0);
+  expect(ready.calls.waitForReady).toBe(1);
+  expect(readyState.snackbars()).toEqual([]);
+
+  const failed = new FakeEngine();
+  failed.mode = "unity";
+  failed.state = "failed";
+  failed.waitForReadyError = new Error("runtime_surface_lost: The engine surface was lost.");
+  await expect(makeState(failed).startRuntime()).rejects.toThrow("runtime_surface_lost");
+  expect(failed.calls.showGameSurface).toBe(0);
+});
+
+test("the Tier form lives in the app state and survives a play", async () => {
+  const fake = new FakeEngine();
+  const state = makeState(fake);
+
+  state.updateTierForm({ tierId: "my-tier", stageIndex: "2", maxHealth: "500", tierMods: ["fast"] });
+  expect(state.tierForm()).toMatchObject({ tierId: "my-tier", stageIndex: "2", maxHealth: "500", tierMods: ["fast"] });
+  // Untouched fields keep their defaults.
+  expect(state.tierForm()).toMatchObject({ stageCount: "3", initialHealth: "700", initialCombo: "0" });
+
+  const push = state.pushGame(ARGS_A);
+  await flush();
+  expect(state.route().kind).toBe("game");
+  fake.emitResult(fake.starts()[0].id, { kind: "completed" });
+  await flush();
+  expect(state.route().kind).toBe("result");
+  expect(await push).toBeNull();
+
+  state.popResult();
+  expect(state.route().kind).toBe("home");
+  expect(state.tierForm()).toMatchObject({ tierId: "my-tier", stageIndex: "2", maxHealth: "500", tierMods: ["fast"] });
 });

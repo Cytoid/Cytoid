@@ -1,6 +1,6 @@
 # Generated Unity artifacts and build output.
 #
-# `cytoid-unity-engine/android/libs/` holds the AARs copied from flutter_plugin, the sanitized
+# `cytoid-unity-engine/android/libs/` holds the AARs copied from ../.cytoid_game_core/artifacts/unity/android, the sanitized
 # cytoid-unity-core.aar and the compiled cytoid-unity-callback.jar that
 # `tool/prepare_android_artifacts.sh` makes: `nsh run --target android` and `nsh package --target
 # android` need them. `.cytoid_game_core/` holds the sanitized AAR copy; `target/` and `.nsh/` are

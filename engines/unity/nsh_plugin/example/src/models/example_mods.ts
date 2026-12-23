@@ -1,5 +1,5 @@
 /**
- * The playground's mods model (`flutter_plugin/example/lib/src/models/example_mods.dart`
+ * The playground's mods model (ported from the former Flutter playground's `example_mods.dart`
  * plus the mutual-exclusion rules of `screens/mods_selection_screen.dart`).
  *
  * A mod's key IS its v2 wire name (lower camel, v2 § Mods); `modWireName` is

@@ -14,7 +14,7 @@ Maintainer CI can install it from a private zip before Unity import:
 ```sh
 export CYTOID_VENDOR_ARCHIVE=https://example.com/private/storyboard-filters.zip
 export CYTOID_VENDOR_ARCHIVE_SHA256=<sha256>
-engines/unity/flutter_plugin/tool/install_vendor_from_archive.sh
+engines/unity/tool/install_vendor_from_archive.sh
 ```
 
 Accepted zip layouts:

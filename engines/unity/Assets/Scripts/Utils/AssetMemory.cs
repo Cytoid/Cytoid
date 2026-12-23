@@ -9,7 +9,7 @@ using Object = UnityEngine.Object;
 
 /// <summary>
 /// Session-local cache for engine-rendered sprites.
-/// Asset acquisition and disk caching are owned by Flutter; paths must be local file URIs.
+/// Asset acquisition and disk caching are owned by the bridge host; paths must be local file URIs.
 /// </summary>
 public class AssetMemory
 {

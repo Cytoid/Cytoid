@@ -10,13 +10,15 @@ A community-driven touchscreen music game available on [App Store](https://itune
 
 The Unity gameplay core lives at `engines/unity/` and is built with [Unity 6000.0.75f1 (Personal)](https://unity3d.com).
 
-### Flutter Integration
+### Host Integration
 
-The Unity core is embedded via the `cytoid_game_core` Flutter plugin at `engines/unity/flutter_plugin/`. The plugin provides an engine-agnostic JSON host protocol.
+The Unity core is embedded by a mobile host through an engine-agnostic JSON protocol (`cytoid.game-core.v2`, see `docs/host-protocol-v2.md`). The reference host bridge is the NSH module at `engines/unity/nsh_plugin/` (`cytoid-unity-engine`: a Rust nshm wrapping the Unity core, plus a TSX example app).
+
+Core artifacts (Android AAR, iOS `UnityFramework.xcframework`) are built with **Cytoid → Build Android/iOS Core Artifacts** in Unity or via `.github/workflows/unity-core-artifacts.yml`, and land under `engines/unity/.cytoid_game_core/` (gitignored).
 
 **Runtime presentation:**
-- **Android:** Exclusive Unity Activity (not a platform view fragment)
-- **iOS:** Exclusive Unity window (not a platform view)
+- **Android:** Exclusive Unity Activity (no embedded surface view)
+- **iOS:** Exclusive Unity window (no embedded surface view)
 
 See `docs/host-protocol-v2.md` for the current protocol specification.
 

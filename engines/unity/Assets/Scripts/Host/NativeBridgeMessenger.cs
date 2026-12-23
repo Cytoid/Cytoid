@@ -23,7 +23,7 @@ public static class NativeBridgeMessenger
         }
         catch (AndroidJavaException exception)
         {
-            Debug.LogError($"[NativeBridgeMessenger] Failed to forward message to Flutter: {exception.Message}");
+            Debug.LogError($"[NativeBridgeMessenger] Failed to forward message to the bridge host: {exception.Message}");
         }
 #elif UNITY_IOS && !UNITY_EDITOR
         try
@@ -32,7 +32,7 @@ public static class NativeBridgeMessenger
         }
         catch (System.Exception exception)
         {
-            Debug.LogError($"[NativeBridgeMessenger] Failed to forward message to Flutter: {exception.Message}");
+            Debug.LogError($"[NativeBridgeMessenger] Failed to forward message to the bridge host: {exception.Message}");
         }
 #else
         Debug.Log($"[NativeBridgeMessenger] {json}");

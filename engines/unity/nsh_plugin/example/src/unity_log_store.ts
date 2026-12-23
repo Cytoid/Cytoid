@@ -1,5 +1,5 @@
 /**
- * `flutter_plugin/example/lib/src/unity_log_store.dart`: the Unity log entries
+ * Ported from the former Flutter playground's `unity_log_store.dart`: the Unity log entries
  * of every `logs.batch` envelope, de-duplicated, in chronological order, capped
  * at `maxEntries` (the oldest are dropped first).
  */

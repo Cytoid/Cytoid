@@ -1,4 +1,0 @@
-{
-  "_comment": "Round-trip expectation for outcome_payload.invalid.json: parser MUST throw.",
-  "throws": true
-}

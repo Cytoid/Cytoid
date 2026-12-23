@@ -2,8 +2,8 @@
 
 A TSX app exercising `cytoid-unity-engine`, the nshm wrapping Cytoid's
 Unity gameplay core host bridge (`cytoid.game-core.v2` protocol,
-`docs/host-protocol-v2.md`). It replicates the Flutter playground
-(`../../flutter_plugin/example/`) on nsh with [nsh-material](https://github.com/Teages/nsh-material):
+`docs/host-protocol-v2.md`). It replicates the former Flutter
+playground on nsh with [nsh-material](https://github.com/Teages/nsh-material):
 dark Material 3 from Cytoid's `#00a8a8` seed, a responsive navigation suite
 (bottom bar on compact windows, rail on medium/expanded), and a snackbar host.
 

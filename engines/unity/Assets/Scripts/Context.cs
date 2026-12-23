@@ -154,7 +154,7 @@ public class Context : SingletonMonoBehavior<Context>
             case "Navigation":
                 if (GameEmbedMode.IsBridgeEmbedded)
                 {
-                    InitializeFlutterHost();
+                    InitializeBridgeHost();
                 }
                 else
                 {
@@ -163,7 +163,7 @@ public class Context : SingletonMonoBehavior<Context>
 
                 break;
             case "CoreHostBootstrap":
-                InitializeFlutterHost();
+                InitializeBridgeHost();
                 break;
             case "Game":
                 break;
@@ -188,7 +188,7 @@ public class Context : SingletonMonoBehavior<Context>
         GameContentProvider = null;
     }
 
-    private static void InitializeFlutterHost()
+    private static void InitializeBridgeHost()
     {
         GameContentProvider?.Dispose();
         GameContentProvider = null;

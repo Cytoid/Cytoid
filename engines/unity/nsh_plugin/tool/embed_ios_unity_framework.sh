@@ -14,7 +14,7 @@
 # Usage: embed_ios_unity_framework.sh <App.app> [--sign <identity>] [--framework <path/to/UnityFramework.framework>]
 #   --sign <identity>     codesign identity; "-" means ad hoc
 #   --framework <path>    source framework (default: $CYTOID_UNITY_IOS_FRAMEWORK,
-#                         else ../flutter_plugin/.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework)
+#                         else ../.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -74,7 +74,7 @@ if [[ -z "$SRC" ]]; then
   if [[ -n "${CYTOID_UNITY_IOS_FRAMEWORK:-}" ]]; then
     SRC="$CYTOID_UNITY_IOS_FRAMEWORK"
   else
-    SRC="$ROOT/../flutter_plugin/.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework"
+    SRC="$ROOT/../.cytoid_game_core/artifacts/unity/ios/UnityFramework.framework"
   fi
 fi
 

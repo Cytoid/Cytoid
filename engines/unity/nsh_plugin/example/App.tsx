@@ -1,5 +1,5 @@
 /**
- * The Cytoid Unity engine playground (`flutter_plugin/example/lib/src/app.dart`):
+ * The Cytoid Unity engine playground (ported from the former Flutter playground's `app.dart`):
  * five destinations (Play, Tier, Mods, Settings, Logs) under a responsive
  * Material 3 navigation suite, plus the game and result routes a play goes
  * through. The whole app shares one `AppState` (`src/app_state.ts`).

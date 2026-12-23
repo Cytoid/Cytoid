@@ -1,6 +1,6 @@
 /**
  * The playground's bundled levels and the v2 `session.start` builder
- * (`flutter_plugin/example/lib/src/models/example_level.dart`).
+ * (ported from the former Flutter playground's `example_level.dart`).
  *
  * `assetPrefix` / `destSubdir` are kept from the nsh playground's
  * `protocol.ts`: on Android `UnityEngine.materializeAssetDir` unzips

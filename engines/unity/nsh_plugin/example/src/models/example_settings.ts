@@ -1,6 +1,6 @@
 /**
  * The playground's settings model: every field, default, label list and the
- * v2 wire mapping of `flutter_plugin/example/lib/src/models/example_settings.dart`
+ * v2 wire mapping of the former Flutter playground's `example_settings.dart`
  * and `screens/settings_widgets.dart`.
  *
  * Immutable: a change is `copyWith`, the owner keeps the current value in a

@@ -406,7 +406,7 @@ pub fn materialize_asset_dir(asset_prefix: &str, dest_subdir: &str) -> Result<St
 
 impl Backend for AndroidBackend {
     fn start(&self, shared: &Arc<SharedBridge>) -> MainThreadResult {
-        // Mirror Flutter's CytoidGameCoreBridge.ensureRuntimeStarted(): never
+        // Mirror the host-facing ensureRuntimeStarted() contract: never
         // launch/surface CytoidPluginActivity until showGameSurface(), or the
         // empty Unity Activity hijacks the foreground at app startup. If Unity
         // is already warm-resident, silently replay cached engine.ready.

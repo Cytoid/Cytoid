@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Prepare the Android Unity artifacts for the cytoid-unity-engine nshm crate.
 #
-# Copies the Unity AARs from flutter_plugin's artifact cache into the crate's
+# Copies the Unity AARs from the host-agnostic artifact cache (engines/unity/.cytoid_game_core/) into the crate's
 # android/libs, sanitizes cytoid-unity-core.aar's AndroidManifest.xml (the
 # library manifest's LAUNCHER/MAIN intent filter and exported Activity must
 # not reach the NSH app), and compiles the JNI host Java sources
 # (UnityHostCallback + UnityAndroidHost) into cytoid-unity-callback.jar with
 # Java 11 bytecode.
 #
-# Never writes under flutter_plugin/.
+# Never writes under engines/unity/.cytoid_game_core/ (read-only source).
 #
 # Usage: tool/prepare_android_artifacts.sh
 # Env:   CYTOID_UNITY_ANDROID_ARTIFACTS_DIR  override the source artifact dir
@@ -19,15 +19,15 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CRATE="$ROOT/cytoid-unity-engine"
 LIBS="$CRATE/android/libs"
 OUT="$ROOT/.cytoid_game_core/artifacts/unity/android"
-SRC="${CYTOID_UNITY_ANDROID_ARTIFACTS_DIR:-$ROOT/../flutter_plugin/.cytoid_game_core/artifacts/unity/android}"
+SRC="${CYTOID_UNITY_ANDROID_ARTIFACTS_DIR:-$ROOT/../.cytoid_game_core/artifacts/unity/android}"
 
 for required in cytoid-unity-core.aar CytoidPlugin.aar NativeAudio.aar; do
   if [[ ! -f "$SRC/$required" ]]; then
     echo "error: missing Unity Android artifact: $SRC/$required" >&2
     cat >&2 <<'EOF'
 Produce the Unity Android artifacts first:
-  - Unity Editor: Cytoid -> Build Android/iOS Plugin Artifacts
-  - or run: engines/unity/flutter_plugin/tool/setup_unity_artifacts.sh
+  - Unity Editor: Cytoid -> Build Android Core Artifacts
+  - or run: engines/unity/tool/setup_unity_artifacts.sh
   - or set CYTOID_UNITY_ANDROID_ARTIFACTS_DIR to a directory containing:
       cytoid-unity-core.aar, CytoidPlugin.aar, NativeAudio.aar
 EOF
